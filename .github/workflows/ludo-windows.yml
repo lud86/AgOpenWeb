@@ -1,0 +1,97 @@
+name: AgOpenWeb VT (Windows)
+
+# Fork lud86. Chaque nuit : prend le develop officiel, y ajoute les modifications de cette
+# branche, compile la version Windows et publie le zip dans les Releases.
+# Rien n'est poussé sur la branche. En cas de conflit avec l'officiel, la compilation
+# s'arrête et la dernière Release reste disponible.
+# Les autres workflows de l'officiel sont retirés de cette branche pour ne pas tourner ici.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ludo/vt]
+  schedule:
+    - cron: '23 2 * * *'
+
+concurrency:
+  group: ludo-windows
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM: https://github.com/AgOpenGPS-Official/AgOpenWeb.git
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest   # package.sh compile pour Windows depuis Linux
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ludo/vt
+          fetch-depth: 0
+
+      - name: Ajouter la dernière version officielle
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          MINE=$(git rev-parse --short=7 HEAD)
+          git fetch --no-tags "$UPSTREAM" develop
+          OFF=$(git rev-parse --short=7 FETCH_HEAD)
+          TAG="vt-${OFF}-${MINE}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "official=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          echo "date=$(git log -1 --format=%cd --date=format:'%d/%m/%Y' FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Rien de nouveau : $TAG existe déjà."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git merge --no-edit FETCH_HEAD; then
+            # Workflows officiels retirés ici mais modifiés là-bas : ils restent retirés.
+            git diff --name-only --diff-filter=U -- .github/workflows | grep -v ludo-windows.yml \
+              | xargs -r git rm -q --
+            LEFT=$(git diff --name-only --diff-filter=U)
+            if [ -n "$LEFT" ]; then
+              echo "::error::Conflit avec la version officielle, à corriger dans ludo/vt : $LEFT"
+              exit 1
+            fi
+            git commit --no-edit
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/sharpisoterm-cache
+        if: steps.merge.outputs.build == 'true'
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.merge.outputs.build == 'true'
+        with:
+          global-json-file: global.json
+
+      - name: Vérifier que le VT est activé
+        if: steps.merge.outputs.build == 'true'
+        run: dotnet test Tests/AgOpenWeb.Models.Tests/ -p:DesktopOnly=true --filter FeatureSwitchesTests
+
+      - name: Compiler pour Windows
+        if: steps.merge.outputs.build == 'true'
+        run: ./deploy/windows/package.sh --arch x64 --out "$GITHUB_WORKSPACE/dist"
+
+      - name: Publier
+        if: steps.merge.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.merge.outputs.tag }}
+          DATE: ${{ steps.merge.outputs.date }}
+          OFFICIAL: ${{ steps.merge.outputs.official }}
+        run: |
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" dist/agopenweb-win-x64.zip \
+            --target "$GITHUB_SHA" --latest \
+            --title "AgOpenWeb + VT, officiel du $DATE ($TAG)" \
+            --notes "Version officielle [\`${OFFICIAL::7}\`](https://github.com/AgOpenGPS-Official/AgOpenWeb/commit/$OFFICIAL) du $DATE, avec le terminal VT activé. Extraire le zip, puis lancer AgOpenWeb.Desktop.exe."
