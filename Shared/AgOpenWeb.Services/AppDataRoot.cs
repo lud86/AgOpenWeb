@@ -37,6 +37,13 @@ public static class AppDataRoot
         if (!string.IsNullOrWhiteSpace(explicitRoot))
             return explicitRoot;
 
+        // The folder chosen in App Settings (lud86 fork).
+        return DataFolderChoice.Current ?? DefaultBaseDirectory();
+    }
+
+    /// <summary>Where the data root is unless a folder was chosen or set.</summary>
+    internal static string DefaultBaseDirectory()
+    {
         var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         if (string.IsNullOrEmpty(docs))
             docs = Environment.GetFolderPath(Environment.SpecialFolder.Personal);

@@ -198,6 +198,7 @@ public static class WireCodec
         foreach (var lg in a.Logs) { WriteStr(w, lg.Time); w.Write(lg.Level); WriteStr(w, lg.Message); }
         WriteStr(w, a.BugReportStatus);
         WriteStr(w, a.BugReportSendStatus);
+        WriteStr(w, a.DataFolderJson);
         return ms.ToArray();
     }
 

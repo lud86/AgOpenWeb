@@ -596,6 +596,17 @@ public static partial class RemoteServerWiring
         }
     }
 
+    // The data folder's problem at start, told once (lud86 fork).
+    private static string DataFolderNotice(string problem, string? language)
+    {
+        bool fr = language?.StartsWith("fr", StringComparison.OrdinalIgnoreCase) == true;
+        return problem == "missing"
+            ? fr ? "Dossier de données introuvable (disque débranché ?) : AgOpenWeb utilise Documents"
+                 : "Data folder not found (drive unplugged?): AgOpenWeb is using Documents"
+            : fr ? "La copie des données a échoué : AgOpenWeb garde l'ancien dossier"
+                 : "Copying the data failed: AgOpenWeb keeps the old folder";
+    }
+
     // File / Application Menu write-side. Reset (client-confirmed), hotkey edits, and bug-report
     // dump go straight to the services / ConfigStore (no native dialogs). Language rides the VM.
     private static void ApplyAppCommand(IServiceProvider services, AgOpenWeb.ViewModels.MainViewModel vm, string cmd, string arg,

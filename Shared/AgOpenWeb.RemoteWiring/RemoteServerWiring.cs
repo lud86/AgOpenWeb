@@ -733,6 +733,13 @@ public static partial class RemoteServerWiring
                                 case "app.setLanguage":
                                     if (vm.SetLanguageCommand?.CanExecute(arg) == true) vm.SetLanguageCommand.Execute(arg);
                                     return;
+                                // The data folder (lud86 fork): disk work, so not on this loop.
+                                case "app.folder.browse":
+                                    System.Threading.Tasks.Task.Run(() => AgOpenWeb.Services.DataFolderChoice.Browse(arg));
+                                    return;
+                                case "app.folder.choose":
+                                    System.Threading.Tasks.Task.Run(() => AgOpenWeb.Services.DataFolderChoice.Choose(arg));
+                                    return;
                                 case "app.resetSettings": case "app.setHotkey":
                                 case "app.resetHotkeys": case "app.bugReport": case "app.bugReport.send":
                                     ApplyAppCommand(services, vm, cmd, arg, server.ClientDiagnosticsSummary);
@@ -941,6 +948,8 @@ public static partial class RemoteServerWiring
                     // A file's settings the store refused (a profile, appsettings.json): told once,
                     // to the first screen when none is connected yet (#1098).
                     services.GetRequiredService<AgOpenWeb.Services.SettingRefusalReporter>().Tell(server.ShowToastOrHold);
+                    if (AgOpenWeb.Services.DataFolderChoice.StartProblem is { Length: > 0 } folderProblem)
+                        server.ShowToastOrHold(DataFolderNotice(folderProblem, services.GetRequiredService<ISettingsService>().Settings.Language));
                     vm.NtripNoticeReported += msg => server.ShowToast(msg);
 
                     // AiO board messages (PGN 221), when "AiO Board Msgs" is on (#110).

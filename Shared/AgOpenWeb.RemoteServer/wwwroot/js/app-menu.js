@@ -40,6 +40,7 @@ function renderAppSettings() {
     row.querySelector('.as-dirpath').textContent = dir.path;
     dl.appendChild(row);
   }
+  renderDataFolder(); // js/data-folder.js
 }
 for (const b of document.querySelectorAll('#appsettings .ln-segbtn[data-units]'))
   b.addEventListener('pointerdown', e => { e.stopPropagation(); transport.send('config.set|units:' + b.dataset.units); });

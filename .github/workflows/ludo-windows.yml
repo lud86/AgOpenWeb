@@ -9,12 +9,12 @@ name: AgOpenWeb VT (Windows)
 on:
   workflow_dispatch:
   push:
-    branches: [ludo/vt]
+    branches: ['ludo/**']   # ludo/vt publie ; les autres branches ludo/ sont seulement essayées
   schedule:
     - cron: '23 2 * * *'
 
 concurrency:
-  group: ludo-windows
+  group: ludo-windows-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -31,7 +31,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ludo/vt
           fetch-depth: 0
 
       - name: Ajouter la dernière version officielle
@@ -78,12 +77,26 @@ jobs:
         if: steps.merge.outputs.build == 'true'
         run: dotnet test Tests/AgOpenWeb.Models.Tests/ -p:DesktopOnly=true --filter FeatureSwitchesTests
 
+      - name: Tester les modifications du fork
+        if: steps.merge.outputs.build == 'true'
+        run: |
+          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService"
+          dotnet test Tests/AgOpenWeb.RemoteServer.Tests/ -p:DesktopOnly=true
+
+      - name: Essayer le choix de dossier dans l'application
+        if: steps.merge.outputs.build == 'true'
+        run: |
+          pip install -q playwright --break-system-packages
+          dotnet publish Platforms/AgOpenWeb.Desktop/AgOpenWeb.Desktop.csproj -c Release -r linux-x64 --self-contained true -p:DesktopOnly=true -p:PublishTrimmed=false -o "$RUNNER_TEMP/app"
+          mkdir -p "$RUNNER_TEMP/essai"
+          python3 Tests/ludo/essai_dossier.py "$RUNNER_TEMP/app" "$RUNNER_TEMP/essai"
+
       - name: Compiler pour Windows
         if: steps.merge.outputs.build == 'true'
         run: ./deploy/windows/package.sh --arch x64 --out "$GITHUB_WORKSPACE/dist"
 
       - name: Publier
-        if: steps.merge.outputs.build == 'true'
+        if: steps.merge.outputs.build == 'true' && github.ref == 'refs/heads/ludo/vt'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.merge.outputs.tag }}

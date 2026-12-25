@@ -32,6 +32,9 @@ sealed class Program
             return;
         }
 
+        // The data folder chosen in App Settings, and the copy to a new one, before anything reads a path.
+        AgOpenWeb.Services.DataFolderChoice.ApplyAtStart();
+
         // Mode selection. The backend is identical in both modes; only how it's hosted differs.
         // The UI is always the browser/WebView at http://<host>:5174 — there is no native UI.
         //   --headless → display-less daemon (force; systemd / Windows Service).
