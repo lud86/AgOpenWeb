@@ -34,8 +34,8 @@ public enum SwitchedFeature : byte
 /// </summary>
 public static class FeatureSwitches
 {
-    /// <summary>What a build runs by default: none of them.</summary>
-    public const SwitchedFeature Default = SwitchedFeature.None;
+    /// <summary>What a build runs by default: the virtual terminal (lud86 fork; upstream: none).</summary>
+    public const SwitchedFeature Default = SwitchedFeature.VirtualTerminal;
 
     public const string EnvironmentVariable = "AGOPENWEB_FEATURES";
 

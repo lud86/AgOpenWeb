@@ -13,8 +13,8 @@ namespace AgOpenWeb.Models.Tests;
 public class FeatureSwitchesTests
 {
     [Test]
-    public void Vt_web_cards_and_agshare_are_off_by_default()
-        => Assert.That(FeatureSwitches.Default, Is.EqualTo(SwitchedFeature.None));
+    public void Only_the_vt_is_on_by_default()
+        => Assert.That(FeatureSwitches.Default, Is.EqualTo(SwitchedFeature.VirtualTerminal));
 
     /// <summary>The search planner makes the U-turns unless the method before it is turned on by name; <c>all</c>
     /// (the hidden features) does not turn the old method on.</summary>
