@@ -2,12 +2,14 @@
 # Copyright (C) 2026 AgOpenWeb Contributors
 # SPDX-License-Identifier: Apache-2.0
 # Essai complet de la modulation : AgOpenWeb + le vrai AOG-TaskController + un outil ISOBUS virtuel sur vcan0.
-# usage : essai_modulation.py <dossier AgOpenWeb> <AOG-TaskController> <aog_virtual_implement> <dossier de travail> [rampes]
+# usage : essai_modulation.py <dossier AgOpenWeb> <AOG-TaskController> <aog_virtual_implement> <dossier de travail> [rampes|aow]
 # rampes : ce TC commande chaque rampe de l'outil ; sans ça, on vérifie seulement ce qu'AgOpenWeb lui demande.
+# aow : le VT et le TC par une seule liaison AOW (aow-linkd sur vcan0). Dans ces deux cas, AgOpenWeb lance le TC.
 import base64, json, os, pathlib, re, socket, struct, subprocess, sys, threading, time, urllib.request
 import shapefile
 from pyproj import CRS, Transformer
 from playwright.sync_api import sync_playwright
+MODE = sys.argv[5] if len(sys.argv) > 5 else ''
 app, tc, tool, work = (pathlib.Path(a).resolve() for a in sys.argv[1:5])
 data = work/'data'; imp = data/'AgOpenWeb'/'Import'; imp.mkdir(parents=True)
 conf = work/'conf'/'AOG-TaskController'; conf.mkdir(parents=True)
@@ -37,11 +39,11 @@ def ecoute():
             if ddi in (6, 11, 158): bus.append((time.time(), ddi, v, d[0] >> 4 | d[1] << 4))
 threading.Thread(target=ecoute, daemon=True).start()
 def run(name, args, **env): return subprocess.Popen([str(a) for a in args], cwd=work, env={**os.environ, **env}, stdout=open(work/(name+'.log'), 'w'), stderr=subprocess.STDOUT)
-(data/'AgOpenWeb'/'task-controller.json').write_text(json.dumps({'Auto': True, 'Adapter': 'ISOBridge', 'Channel': '127.0.0.1', 'Instance': 1, 'Program': str(tc) if len(sys.argv) > 5 else ''}))
+(data/'AgOpenWeb'/'task-controller.json').write_text(json.dumps({'Auto': True, 'Adapter': 'socketcan' if MODE == 'rampes' else 'ISOBridge', 'Channel': 'vcan0' if MODE == 'rampes' else '127.0.0.1', 'Instance': 1, 'Program': str(tc) if MODE else ''}))
 ps = [run('app', [app/'AgOpenWeb.Desktop', '--headless'], AGOPENWEB_DATA=str(data), XDG_CONFIG_HOME=str(work/'conf')),
       ]
-# Avec « rampes », c'est AgOpenWeb qui lance le TC et qui l'arrête ; sinon on le lance ici pour lire son journal.
-LANCE = len(sys.argv) > 5
+# Avec un mode, c'est AgOpenWeb qui lance le TC et qui l'arrête ; sinon on le lance ici pour lire son journal.
+LANCE = MODE != ''
 if not LANCE: ps.append(run('tc', [tc, '--can_adapter=socketcan', '--can_channel=vcan0'], XDG_CONFIG_HOME=str(work/'conf')))
 def shot(page, name):
     page.screenshot(path=str(work/(name+'.jpg')), type='jpeg', quality=55)
@@ -80,7 +82,7 @@ try:
         def aller(e, n): lon, lat = at(e, n); send(f'sim.setCoords|{lat:.9f},{lon:.9f}')
         aller(50, 100); send('import.scan'); page.wait_for_timeout(1000); send('field.fromKml|Essai.kml\tEssai')
         attendre('champ ouvert', lambda: tout().get('field'))
-        if LANCE:
+        if MODE == 'aow':
             page.wait_for_timeout(3000); assert not page.evaluate('!!(statusBar && statusBar.isobus)'); print('OK   pas de TC sans liaison')
             send('vt.gateway|127.0.0.1')
         attendre('le TC est entendu', lambda: page.evaluate('!!(statusBar && statusBar.isobus)'), 40)
@@ -135,8 +137,8 @@ try:
         send('section.manual'); page.wait_for_timeout(1500); print('tronçons :', iso())
         if not iso()[0]: send('isobus.sectionControl')
         def demande():
-            if len(sys.argv) > 5: return iso()[1]
-            d = re.findall(r'Section demand \(PGN 229\): (all off|all on|\d+ on: \S+)', (work/'tc.log').read_text(errors='replace'))
+            if MODE == 'rampes': return iso()[1]
+            d = re.findall(r'Section demand \(PGN 229\): (all off|all on|\d+ on: \S+)', (work/('app.log' if LANCE else 'tc.log')).read_text(errors='replace'))
             on = {n for a, b in re.findall(r'(\d+)(?:-(\d+))?', d[-1].split(': ')[1]) for n in range(int(a), int(b or a)+1)} if d and ': ' in d[-1] else set()
             return ''.join('1' if n in on else '0' for n in range(1, 15))
         attendre('les 14 tronçons de l’outil ouverts', lambda: demande() == '1' * 14)
@@ -156,7 +158,7 @@ try:
         attendre('outil rebranché : repris tout seul', lambda: it().get('active') and it().get('said') == 'picked', 60); assert outils() == avant; print('OK   pas recréé')
         ps[-1].terminate(); attendre('outil débranché : plus de bouton', lambda: not page.locator('#rn-ratemap').is_visible(), 40)
     if LANCE:
-        assert '--can_channel=127.0.0.1' in subprocess.run(['ps', 'axww'], capture_output=True, text=True).stdout
+        assert ('--can_channel=127.0.0.1' if MODE == 'aow' else '--can_channel=vcan0') in subprocess.run(['ps', 'axww'], capture_output=True, text=True).stdout
         assert not subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; ps[0].send_signal(2); ps[0].wait(30); time.sleep(1)
         assert subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; print('OK   TC lancé puis arrêté par AgOpenWeb')
     print('ESSAI MODULATION RÉUSSI')
