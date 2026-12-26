@@ -71,7 +71,7 @@ const ShareScreen = (() => {
 
   // Rebuilt only when something in it differs, so a press is never lost.
   // In the tool's Hitch settings: the distance there is only a correction when the implement says its own.
-  const hint = el('div', 'grid-column:1/-1;font-weight:700'); hint.className = 'sa-hint'; hint.id = 'tc-isohitch'; hint.hidden = true;
+  const hint = el('div', 'grid-column:1/-1;font-weight:700;width:0;min-width:100%;white-space:normal'); hint.className = 'sa-hint'; hint.id = 'tc-isohitch'; hint.hidden = true;
   document.getElementById('tc-hitchsum').after(hint);
   function hitchHint() {
     const p = s && s.link === 'found' && s.active && s.pattern, num = v => v.toLocaleString(french() ? 'fr' : 'en');
