@@ -39,7 +39,7 @@ def ecoute():
             if ddi in (6, 11, 158): bus.append((time.time(), ddi, v, d[0] >> 4 | d[1] << 4))
 threading.Thread(target=ecoute, daemon=True).start()
 def run(name, args, **env): return subprocess.Popen([str(a) for a in args], cwd=work, env={**os.environ, **env}, stdout=open(work/(name+'.log'), 'w'), stderr=subprocess.STDOUT)
-(data/'AgOpenWeb'/'task-controller.json').write_text(json.dumps({'Auto': True, 'Adapter': 'socketcan' if MODE == 'rampes' else 'ISOBridge', 'Channel': 'vcan0' if MODE == 'rampes' else '127.0.0.1', 'Instance': 1, 'Program': str(tc) if MODE else ''}))
+(data/'AgOpenWeb'/'task-controller.json').write_text(json.dumps({'Auto': True, 'Adapter': 'socketcan' if MODE == 'rampes' else 'ISOBridge', 'Channel': 'vcan0' if MODE == 'rampes' else '127.0.0.1', 'Instance': 0 if MODE == 'aow' else 1, 'Program': str(tc) if MODE else ''}))
 ps = [run('app', [app/'AgOpenWeb.Desktop', '--headless'], AGOPENWEB_DATA=str(data), XDG_CONFIG_HOME=str(work/'conf')),
       ]
 # Avec un mode, c'est AgOpenWeb qui lance le TC et qui l'arrête ; sinon on le lance ici pour lire son journal.
