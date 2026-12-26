@@ -210,6 +210,7 @@ public class SectionControlService : ISectionControlService
 
     public void Update(Vec3 toolPosition, double toolHeading, double vehicleHeading, double speed)
     {
+        if (!ReferenceEquals(_edges, SectionShift.Edges)) RecalculateSectionPositions();
         var tool = _configStore.Tool;
         int numSections = NumSections;
 
@@ -1052,6 +1053,8 @@ public class SectionControlService : ISectionControlService
     /// </summary>
     public void InvalidateCoverageCache() { }
 
+    private (double Left, double Right)[]? _edges; // those the positions were made with
+
     public void RecalculateSectionPositions()
     {
         var tool = _configStore.Tool;
@@ -1074,6 +1077,10 @@ public class SectionControlService : ISectionControlService
             _sectionStates[i].PositionRight = currentPos + sectionWidth;
             currentPos += sectionWidth;
         }
+        // One side wider or narrower for now, as the implement says (lud86 fork).
+        _edges = SectionShift.Edges;
+        if (_edges is { } edges && edges.Length == numSections)
+            for (int i = 0; i < numSections; i++) (_sectionStates[i].PositionLeft, _sectionStates[i].PositionRight) = edges[i];
 
         // Clear positions for unused sections, and switch them off: a section that was
         // on when the section count was reduced must not stay on in the PGNs (#317).

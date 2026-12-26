@@ -180,7 +180,7 @@ public class IsobusToolTests
         _udp = Substitute.For<IUdpCommunicationService>();
         _activity = IsobusToolService.Activity.Idle;
         _now = 100000;
-        _live = new LiveGeometry();
+        _live = new LiveGeometry(() => _now);
     }
 
     [TearDown]
@@ -373,6 +373,19 @@ public class IsobusToolTests
         Run(s, 16, 500);
         Assert.That((SectionShift.Of(0), SectionShift.Of(7)), Is.EqualTo((-8.093, -15.294)));
         Assert.That(s.StateJson(), Does.Contain("\"moved\":1}"));
+
+        // Headland control along a border, as the ZA-TS said it: the left half 22 m wide in place of 18.
+        void Left(double w) { for (int i = 0; i < 8; i++) { Say(numbers[i], 135, (int)(-w * 1000 * (7.5 - i))); Say(numbers[i], 67, (int)(w * 1000)); } }
+        Say(2, 205, 1000); Say(2, 206, 1300);
+        Left(2.75); s.Tick();
+        Assert.That(SectionShift.Edges, Is.Null, "still being said");
+        Run(s, 16, 500);
+        Assert.That(SectionShift.Edges, Has.Length.EqualTo(16));
+        Assert.That((SectionShift.Edges![0], SectionShift.Edges[7], SectionShift.Edges[15]), Is.EqualTo(((-22.0, -19.25), (-2.75, 0.0), (15.75, 18.0))));
+        Assert.That((_store.ActualToolWidth, _store.Tool.Offset), Is.EqualTo((36.0, 0.0)), "the passes stay 36 m apart");
+        Assert.That(s.StateJson(), Does.Contain("\"changed\":false").And.Contain("\"sides\":{\"left\":22,\"right\":18}").And.Contain("\"delays\":{\"on\":1,\"off\":1.3"));
+        Left(2.25); Run(s, 16, 500);
+        Assert.That(SectionShift.Edges, Is.Null, "headland control off again");
 
         _store.ActiveToolProfileName = "Charrue"; Run(s, 16, 500);
         Assert.That(SectionShift.Ahead, Is.Null, "another tool in use");

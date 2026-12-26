@@ -171,10 +171,10 @@ try:
             attendre('épandeur vu', lambda: '(connected)' in (work/'epandeur.log').read_text(), 90)
             adr = next(int(m) for m in reversed(re.findall(r'address (\d+), state', (work/'epandeur.log').read_text())))
             can = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW); can.bind(('vcan0',))
-            def nappe(bord, a):
+            def nappe(bord, a, gauche=2250):
                 for i in range(16):
                     y = -16875 + 2250*i; el = (100+i) if i < 8 else (492+i)
-                    for ddi, v in ((134, round(-bord - a*(18000**2 - y*y))), (135, y), (67, 2250)):
+                    for ddi, v in ((134, round(-bord - a*(18000**2 - y*y))), (135, round(gauche*(i-7.5)) if i < 8 else y), (67, gauche if i < 8 else 2250)):
                         can.send(struct.pack('<IB3x8s', 0x8CCB8100 | adr, 8, bytes([el << 4 & 255 | 3, el >> 4]) + struct.pack('<Hi', ddi, v))); time.sleep(.002)
             # Redite à chaque tour : l'outil d'essai répond 0 aux questions du TC, tant qu'il en pose
             attendre('nappe en courbe, outil de 36 m utilisé', lambda: nappe(14324, 2.06e-5) or (lambda x: x.get('name') == 'Epandeur essai' and x['active'] and x['sections'] == 16 and abs(x['width'] - 36) < .01 and x.get('pattern') and len(x.get('ahead', [])) == 16)(it()), 60)
@@ -188,6 +188,8 @@ try:
             send('field.openOnly|Essai'); page.wait_for_timeout(1500); send('sim.setCoords|%.9f,%.9f' % tuple(reversed(at(200, 40)))); page.locator('#ln-share').click()
             send('section.manual'); [send('sim.speedUp') for _ in range(6)]; page.wait_for_timeout(9000); shot(page, 'nappe1'); print('tronçons nappe :', page.evaluate('tick.sections'))
             nappe(7096, 2.54e-5); attendre('autre engrais : nappe plus proche', lambda: abs((it().get('ahead') or [0]*8)[7] + 15.3) < .2); page.wait_for_timeout(1500); shot(page, 'nappe2')
+            nappe(7096, 2.54e-5, 2750); attendre('bordure : 4 m de plus à gauche', lambda: it().get('sides') == {'left': 22, 'right': 18} and not it()['changed'] and abs(page.evaluate('scene.toolSections[0].left') + 22) < .01); page.wait_for_timeout(2500); shot(page, 'bordure')
+            nappe(7096, 2.54e-5); attendre('bordure arrêtée', lambda: 'sides' not in it() and abs(page.evaluate('scene.toolSections[0].left') + 18) < .01)
     if LANCE:
         assert ('--can_channel=127.0.0.1' if MODE == 'aow' else '--can_channel=vcan0') in subprocess.run(['ps', 'axww'], capture_output=True, text=True).stdout
         assert not subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; ps[0].send_signal(2); ps[0].wait(30); time.sleep(1)

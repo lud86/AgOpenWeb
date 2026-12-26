@@ -88,6 +88,7 @@ public sealed partial class IsobusToolService : IDisposable
         _udp.DataReceived -= OnData;
         IsobusSectionMap.Set(null);
         SectionShift.Set(null);
+        SectionShift.SetEdges(null);
     }
 
     /// <summary>AOG-TaskController's own folder on this computer (its Settings::get_base_config_dir).</summary>
@@ -173,7 +174,7 @@ public sealed partial class IsobusToolService : IDisposable
                 if (_found != null) { _activeThen = _store.ActiveToolProfileName; _settled = false; }
             }
             // Another width set in the implement since: a changed description, offered like any other.
-            else if (_found != null && Live(_found.Pool) is { } now2 && now2.Layout.Stamp != _found.Layout.Stamp) _found = now2;
+            else if (_found != null && _live.Quiet && Live(_found.Pool) is { } now2 && now2.Layout.Stamp != _found.Layout.Stamp) _found = now2;
             if (_found != null && !_settled && !_applying)
             {
                 var active = _store.ActiveToolProfileName;
@@ -184,7 +185,8 @@ public sealed partial class IsobusToolService : IDisposable
             // Only for a task controller that asks for every section of the implement: it can group those that lie
             // over each other itself (groupOverlappingSections), and then its count is the tool's.
             IsobusSectionMap.Set(InUse() && _count == _found!.Pool.SectionCount ? _found.Layout.Map : null);
-            SectionShift.Set(Shift());
+            // Not while the implement is still saying its new places.
+            if (_live.Quiet || !InUse()) { SectionShift.Set(Shift()); SectionShift.SetEdges(Edges()); }
         }
         if (work != null) _onLoop(work);
     }
@@ -221,7 +223,36 @@ public sealed partial class IsobusToolService : IDisposable
     private static bool NoWidth(Found f) => f.Layout.Notes.Contains(ImplementLayout.NoteWidth);
 
     // Without a width there is nothing to compare: the tool keeps what it has.
-    private static bool Changed(Known? known, Found f) => known != null && !NoWidth(f) && known.Stamp != f.Layout.Stamp;
+    private static bool Changed(Known? known, Found f) => known != null && !NoWidth(f) && known.Stamp != f.Layout.Stamp && !OneSided(known, f);
+
+    // One side works wider or narrower than the other for now: a spreader along a border, its headland control. The tool
+    // stays as it is, and with it the distance between passes; only where the sections lie follows (Edges).
+    private static bool OneSided(Known? known, Found f)
+    {
+        if (known == null || f.Layout.Map != null || Made(known) is not { } made) return false;
+        var w = f.Layout.Widths;
+        return made.Widths.Length == w.Count && Even(made.Widths) && !Even(w);
+        static bool Even(IReadOnlyList<double> w) => Enumerable.Range(0, w.Count).All(i => Math.Abs(w[i] - w[w.Count - 1 - i]) < 0.03);
+    }
+
+    // The widths and the offset its tool was made with.
+    private static (double[] Widths, double Offset)? Made(Known known)
+    {
+        var part = known.Stamp.Split('/');
+        if (part.Length < 2 || !double.TryParse(part[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double offset)) return null;
+        var widths = part[0].Split(',').Select(p => double.TryParse(p, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : double.NaN).ToArray();
+        return widths.Any(double.IsNaN) ? null : (widths, offset);
+    }
+
+    private (double Left, double Right)[]? Edges()
+    {
+        if (!InUse() || KnownOf(_found!) is not { } known || !OneSided(known, _found!)) return null;
+        // An offset the operator corrected moves these too.
+        double at = Math.Round(_found!.Layout.Offset + _store.Tool.Offset - Made(known)!.Value.Offset - _found.Layout.Width / 2, 3);
+        var edges = new (double, double)[_found.Layout.Widths.Count];
+        for (int i = 0; i < edges.Length; i++) { double right = Math.Round(at + _found.Layout.Widths[i], 3); edges[i] = (at, right); at = right; }
+        return edges;
+    }
 
     private void Forget() { _found = null; _behind = null; _missing = false; _count = -1; _settled = false; }
 
@@ -406,6 +437,15 @@ public sealed partial class IsobusToolService : IDisposable
                     w.WriteStartObject("pattern"); w.WriteNumber("near", Math.Round(behind.Min(), 1)); w.WriteNumber("far", Math.Round(behind.Max(), 1)); w.WriteNumber("moved", _moved); w.WriteEndObject();
                 }
                 if (SectionShift.Ahead is { } ahead) { w.WriteStartArray("ahead"); foreach (var a in ahead) w.WriteNumberValue(a); w.WriteEndArray(); }
+                if (SectionShift.Edges is { Length: > 0 } sides)
+                {
+                    w.WriteStartObject("sides"); w.WriteNumber("left", Math.Round(-sides[0].Left, 1)); w.WriteNumber("right", Math.Round(sides[^1].Right, 1)); w.WriteEndObject();
+                }
+                if (_live.Delays(f.Pool) is { } delay)
+                {
+                    w.WriteStartObject("delays"); w.WriteNumber("on", delay.On); w.WriteNumber("off", delay.Off);
+                    w.WriteNumber("setOn", _store.Tool.LookAheadOnSetting); w.WriteNumber("setOff", _store.Tool.LookAheadOffSetting); w.WriteEndObject();
+                }
                 w.WriteStartArray("notes"); foreach (var n in f.Layout.Notes) if (n != ImplementLayout.NoteLength || _behind == null) w.WriteStringValue(n); w.WriteEndArray();
                 w.WriteStartArray("booms");
                 foreach (var b in f.Pool.Booms.Where(b => b.Sections.Count > 0))

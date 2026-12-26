@@ -20,7 +20,7 @@ namespace AgOpenWeb.Services.Tests;
 public class SectionShiftTests
 {
     [TearDown]
-    public void TearDown() => SectionShift.Set(null);
+    public void TearDown() { SectionShift.Set(null); SectionShift.SetEdges(null); }
 
     [Test]
     public void Each_section_opens_when_its_own_strip_enters_the_field()
@@ -60,5 +60,13 @@ public class SectionShiftTests
             Assert.That(off[0], Is.EqualTo(115).Within(0.6)); Assert.That(off[1], Is.EqualTo(121).Within(0.6));
         });
         coverage.Received().StartMapping(1, Arg.Is<Vec2>(p => p.Northing < 1 && p.Northing > -1), Arg.Any<Vec2>(), Arg.Any<CoverageColor?>());
+
+        // Along a border the left half works 1 m wider: painted there, then back to the tool's own.
+        SectionShift.SetEdges(new[] { (-5.0, 0.0), (0.0, 4.0) });
+        service.Update(new Vec3(0, 50, 0), 0, 0, 2.5);
+        Assert.That((service.SectionStates[0].PositionLeft, service.SectionStates[1].PositionRight), Is.EqualTo((-5.0, 4.0)));
+        SectionShift.SetEdges(null);
+        service.Update(new Vec3(0, 51, 0), 0, 0, 2.5);
+        Assert.That(service.SectionStates[0].PositionLeft, Is.EqualTo(-4.0));
     }
 }
