@@ -28,6 +28,7 @@ trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
 timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -30 "$T/emu.log"; exit 1; }
 adb install -r "$APK"
 adb shell pm grant com.agopenweb.android android.permission.POST_NOTIFICATIONS || true
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 adb shell monkey -p com.agopenweb.android -c android.intent.category.LAUNCHER 1 > /dev/null
 adb forward tcp:5599 tcp:5174

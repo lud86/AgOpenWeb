@@ -2,7 +2,7 @@
 # Copyright (C) 2026 AgOpenWeb Contributors
 # SPDX-License-Identifier: Apache-2.0
 # Voir essai_android.sh : l'application tourne dans l'appareil simulé, sa page est lue par le port 5599.
-import base64, subprocess, time, urllib.request
+import base64, re, subprocess, time, urllib.request
 from playwright.sync_api import sync_playwright
 def img(name, b):
     b = base64.b64encode(b).decode()
@@ -13,7 +13,11 @@ for i in range(90):
     except OSError: time.sleep(2)
 else: ecran('android_echec'); raise SystemExit('ÉCHEC : la page ne répond pas')
 time.sleep(25); ecran('android_ecran')
-subprocess.run(['adb', 'shell', 'input', 'keyevent', 'KEYCODE_HOME']); time.sleep(8)  # elle rend la main, l'application continue
+# La fenêtre retirée des applications récentes rend la main ; le service continue.
+subprocess.run(['adb', 'shell', 'input', 'keyevent', 'KEYCODE_HOME']); time.sleep(3)
+taches = subprocess.run(['adb', 'shell', 'dumpsys', 'activity', 'activities'], capture_output=True, text=True).stdout
+for t in sorted(set(re.findall(r'Task\{\S+ #(\d+)[^\n]*com\.agopenweb\.android', taches))): print('fenêtre', t, subprocess.run(['adb', 'shell', 'am', 'stack', 'remove', t], capture_output=True, text=True))
+time.sleep(6)
 with sync_playwright() as pw:
     page = pw.chromium.launch(channel='chrome', args=['--enable-unsafe-swiftshader']).new_page(viewport={'width': 1280, 'height': 800}, locale='fr-FR')
     page.on('pageerror', lambda e: print('ERREUR PAGE', e))
