@@ -56,7 +56,7 @@ try:
         page.on('pageerror', lambda e: print('ERREUR PAGE', e)); page.on('console', lambda m: m.type == 'error' and print('CONSOLE', m.text))
         page.goto('http://localhost:5174')
         page.wait_for_function('typeof iHoldControl !== "undefined" && iHoldControl === true && appInfo && config', timeout=60000)
-        page.evaluate("const d=RateMap.state; RateMap.state=x=>{window.__rm=JSON.stringify(x); d(x)}")
+        page.evaluate("() => { const d=RateMap.state; RateMap.state=x=>{window.__rm=JSON.stringify(x); d(x)}; }")
         send = lambda c: page.evaluate('c=>transport.send(c)', c)
         st = lambda: json.loads(page.evaluate('window.__rm||"{}"'))
         send('app.setLanguage|fr')
