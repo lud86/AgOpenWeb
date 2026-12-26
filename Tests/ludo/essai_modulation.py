@@ -168,7 +168,7 @@ try:
             for i in range(8): pool += det(3500+i, 4, 'T', 500+i, 1002, 7009, 7010, 7011)
             pool += det(5000, 6, 'P', 3, 1, 8003); (work/'nappe.ddop').write_bytes(pool)
             ps.append(run('epandeur', [tool, '--can_adapter=socketcan', '--can_channel=vcan0', '--ddop=' + str(work/'nappe.ddop')]))
-            attendre('épandeur vu', lambda: it().get('link') in ('reading', 'found'), 60)
+            attendre('épandeur vu', lambda: '(connected)' in (work/'epandeur.log').read_text(), 90)
             adr = next(int(m) for m in reversed(re.findall(r'address (\d+), state', (work/'epandeur.log').read_text())))
             can = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW); can.bind(('vcan0',))
             def nappe(bord, a):
