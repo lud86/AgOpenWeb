@@ -451,8 +451,8 @@ public sealed class RateMapService : IDisposable
         lock (_lock)
         {
             if (e.PGN == PgnImplements) ReadImplement(b);
-            else if (b.Length >= 15 && b[0] == 1 && (b[14] & 1) != 0
-                && RateUnit.All.FirstOrDefault(u => u.Ddi + 1 == BinaryPrimitives.ReadUInt16LittleEndian(b[1..])) is { } kind && kind.Ddi == _unit.Ddi)
+            // Channel 1's actual rate, valid, in the DDI that goes with the setpoint's (the next number).
+            else if (b.Length >= 15 && b[0] == 1 && (b[14] & 1) != 0 && BinaryPrimitives.ReadUInt16LittleEndian(b[1..]) == _unit.Ddi + 1)
             {
                 _actual = BinaryPrimitives.ReadInt32LittleEndian(b[3..]) / _unit.Steps;
                 _actualAt = _now();
