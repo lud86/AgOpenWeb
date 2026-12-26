@@ -179,6 +179,12 @@ try:
             nappe(14324, 2.06e-5)
             attendre('nappe en courbe, outil de 36 m utilisé', lambda: it().get('active') and it()['sections'] == 16 and abs(it()['width'] - 36) < .01 and it().get('pattern') and len(it().get('ahead', [])) == 16)
             assert abs(it()['ahead'][0] + 15.1) < .2 and abs(it()['ahead'][7] + 21) < .2, it()['ahead']
+            # Le réglage Attelage, au doigt, écran partagé : une correction recule l'outil et la nappe
+            page.evaluate("lnOpen('toolcfg', 'ln-vehicle', () => populateToolCfg(true))"); page.locator('[data-tab="tcs-hitch"]').click(); page.wait_for_timeout(600); shot(page, 'attelage')
+            champ = page.locator('.cfg-num[data-key="tool.workingPointFromHitch"]'); assert champ.is_visible() and page.locator('#tc-isohitch').is_visible()
+            champ.click(); champ.fill('1.5'); champ.press('Enter')
+            attendre('correction de 1,5 m prise', lambda: it()['pattern']['moved'] == 1.5 and page.evaluate('config.tool.workingPointFromHitch') == 1.5); shot(page, 'attelage2')
+            champ.fill('0'); champ.press('Enter'); attendre('correction retirée', lambda: it()['pattern']['moved'] == 0); page.evaluate('lnCloseAll()')
             send('field.openOnly|Essai'); page.wait_for_timeout(1500); send('sim.setCoords|%.9f,%.9f' % tuple(reversed(at(200, 40)))); page.locator('#ln-share').click()
             send('section.manual'); [send('sim.speedUp') for _ in range(6)]; page.wait_for_timeout(9000); shot(page, 'nappe1'); print('tronçons nappe :', page.evaluate('tick.sections'))
             nappe(7096, 2.54e-5); attendre('autre engrais : nappe plus proche', lambda: abs(it()['ahead'][7] + 15.3) < .2); page.wait_for_timeout(1500); shot(page, 'nappe2')

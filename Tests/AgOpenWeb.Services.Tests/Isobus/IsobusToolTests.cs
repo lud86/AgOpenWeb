@@ -362,16 +362,17 @@ public class IsobusToolTests
         Assert.That((_store.NumSections, _store.ActualToolWidth, _store.Tool.Offset, _store.Tool.WorkingPointFromHitch), Is.EqualTo((16, 36.0, 0.0, 0.0)));
         Assert.That(SectionShift.Ahead, Has.Length.EqualTo(16));
         Assert.That((SectionShift.Of(0), SectionShift.Of(7), SectionShift.Of(8), SectionShift.Of(15), SectionShift.Of(16)), Is.EqualTo((-15.132, -20.972, -20.972, -15.132, 0.0)));
-        Assert.That(s.StateJson(), Does.Contain("\"pattern\":{\"near\":15.1,\"far\":21}").And.Contain("\"changed\":false").And.Contain("\"notes\":[]"));
+        Assert.That(s.StateJson(), Does.Contain("\"pattern\":{\"near\":15.1,\"far\":21,\"moved\":0}").And.Contain("\"changed\":false").And.Contain("\"notes\":[]"));
 
-        _store.Tool.WorkingPointFromHitch = 1; // measured by the operator: the pattern still counts from the hitch
+        _store.Tool.WorkingPointFromHitch = 1; // the operator's correction: the tool and its whole pattern 1 m further back
         Pattern(Potash);
         Say(numbers[0], 134, -999, command: 2); // a request, not a value
         Say(numbers[0], 134, -999, from: 0x81); // another address
         _live.Heard(0x18EEFFA0, BitConverter.GetBytes(7UL), true);
         Pattern(Potash);
         Run(s, 16, 500);
-        Assert.That((SectionShift.Of(0), SectionShift.Of(7)), Is.EqualTo((-7.093, -14.294)));
+        Assert.That((SectionShift.Of(0), SectionShift.Of(7)), Is.EqualTo((-8.093, -15.294)));
+        Assert.That(s.StateJson(), Does.Contain("\"moved\":1}"));
 
         _store.ActiveToolProfileName = "Charrue"; Run(s, 16, 500);
         Assert.That(SectionShift.Ahead, Is.Null, "another tool in use");

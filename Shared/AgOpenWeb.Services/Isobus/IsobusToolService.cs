@@ -53,6 +53,7 @@ public sealed partial class IsobusToolService : IDisposable
     private readonly string _tcFolder, _file;
     private readonly LiveGeometry _live;
     private double[]? _behind; // m behind the hitch, for each of the implement's sections, while it says so
+    private double _moved; // m further back by the operator's own settings
     private readonly Func<long> _now;
     private readonly Dictionary<string, (DateTime Written, Found? Found)> _read = new();
     private readonly List<Known> _known;
@@ -192,7 +193,7 @@ public sealed partial class IsobusToolService : IDisposable
     // tractor isn't the tool's: a spreader's is where the fertiliser lands (Shift).
     private Found? Live(ImplementPool pool)
     {
-        if (_live.Of(pool) is not { } said || said.Booms.Any(b => b.Sections.Any(s => s.Y == null || s.Width == null))) return null;
+        if (_live.Of(pool) is not { } said || said.Booms.Any(b => b.Sections.Any(s => s.Y == null || s.Width is not > 0))) return null;
         var fixedX = said with { Booms = said.Booms.Zip(pool.Booms, (s, p) => s with { Sections = s.Sections.Zip(p.Sections, (a, b) => a with { X = b.X }).ToList() }).ToList(), ConnectorX = pool.ConnectorX };
         return new Found(pool, ImplementLayout.From(fixedX));
     }
@@ -200,15 +201,19 @@ public sealed partial class IsobusToolService : IDisposable
     // Where each section works, ahead of the tool in use, from what the implement says now (another fertiliser moves it).
     private double[]? Shift()
     {
-        _behind = null;
+        _behind = null; _moved = 0;
         if (_found == null || _live.Of(_found.Pool) is not { } live) return null;
         double hitch = live.ConnectorX ?? 0;
         _behind = live.Booms.SelectMany(b => b.Sections).Select(s => (hitch - s.X!.Value) / 1000).ToArray();
         // Strips cut out of several rows lie in one line: which row's place would be the strip's isn't known.
         if (!InUse() || _found.Layout.Map != null || _behind.Length != _store.NumSections) return null;
         var t = _store.Tool;
-        double tool = t.IsToolTrailing || t.IsToolTBT ? t.TrailingHitchLength + t.TrailingToolToPivotLength
-            : t.IsToolFrontFixed ? -t.WorkingPointFromHitch : t.WorkingPointFromHitch;
+        var f = _found.Layout;
+        // Counted from where the tool would be by the implement's description: a distance the operator changes in the
+        // tool's settings moves the tool, and the whole pattern with it, by the difference.
+        bool towed = t.IsToolTrailing || t.IsToolTBT;
+        double tool = towed ? f.TrailingHitch + f.ToolToPivot : t.IsToolFrontFixed ? -f.FromHitch : f.FromHitch;
+        _moved = Math.Round((towed ? t.TrailingHitchLength + t.TrailingToolToPivotLength : t.IsToolFrontFixed ? -t.WorkingPointFromHitch : t.WorkingPointFromHitch) - tool, 2);
         var ahead = _behind.Select(b => Math.Round(tool - b, 3)).ToArray();
         return ahead.All(a => Math.Abs(a) < 0.05) ? null : ahead;
     }
@@ -396,9 +401,9 @@ public sealed partial class IsobusToolService : IDisposable
                 w.WriteNumber("sections", f.Layout.Widths.Count);
                 w.WriteString("mount", f.Layout.Mount);
                 // A curved pattern, and where the sections are drawn on the map (ahead of the tool).
-                if (_behind is { } behind && behind.Max() - behind.Min() > 0.05)
+                if (_behind is { } behind && behind.Any(b => Math.Abs(b) > 0.05))
                 {
-                    w.WriteStartObject("pattern"); w.WriteNumber("near", Math.Round(behind.Min(), 1)); w.WriteNumber("far", Math.Round(behind.Max(), 1)); w.WriteEndObject();
+                    w.WriteStartObject("pattern"); w.WriteNumber("near", Math.Round(behind.Min(), 1)); w.WriteNumber("far", Math.Round(behind.Max(), 1)); w.WriteNumber("moved", _moved); w.WriteEndObject();
                 }
                 if (SectionShift.Ahead is { } ahead) { w.WriteStartArray("ahead"); foreach (var a in ahead) w.WriteNumberValue(a); w.WriteEndArray(); }
                 w.WriteStartArray("notes"); foreach (var n in f.Layout.Notes) if (n != ImplementLayout.NoteLength || _behind == null) w.WriteStringValue(n); w.WriteEndArray();
