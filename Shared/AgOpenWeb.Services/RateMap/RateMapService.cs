@@ -312,7 +312,7 @@ public sealed class RateMapService : IDisposable
         if (_map == null || Selected() is not { } e) { _notice = _map == null ? "nomap" : "notool"; return; }
         if (e.Ddi != _unit.Ddi) { _notice = "unit"; return; }
         if (_map.Data.Range(_column) is not { } range || !Fits(range.Max * 2)) { _notice = "values"; return; }
-        _chosen = e.Key;
+        _chosen = e.Key; _seenAt = _now(); // seen now: the count to "gone" starts here
         _on = true; _notice = ""; _ask = false;
         _sentValue = -1;
         _sentAt = _infoAt = _assignAt = long.MinValue / 2;

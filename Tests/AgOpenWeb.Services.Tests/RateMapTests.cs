@@ -179,7 +179,7 @@ public class RateMapTests
         /// <summary>The TC's PGN 246: one row per element (DDI, resolved channel, state).</summary>
         public void Implements(params (int Ddi, int Mode, int Resolved, int State)[] rows)
         {
-            _generation++;
+            _generation++; _last = rows;
             for (int i = 0; i < rows.Length; i++)
             {
                 var b = new List<byte> { (byte)_generation, 0, (byte)i, (byte)rows.Length };
@@ -192,11 +192,13 @@ public class RateMapTests
             }
         }
         private int _generation;
+        private (int, int, int, int)[]? _last;
 
         /// <summary>A second later at a place, with a fix.</summary>
         public void Step(double e, double n, int ms = 1100)
         {
             Now += ms;
+            if (ms <= 5000 && _last != null) Implements(_last); // the TC repeats its list every 2 s
             Service.SetPosition(true, e, n);
             Sent.Clear();
             Service.Tick();
@@ -300,7 +302,6 @@ public class RateMapTests
         r.Step(50, 50, 100);
         Assert.That(r.Value(), Is.EqualTo((158, 0, 1)));
         r.Step(50, 50, 6000);
-        r.Implements((6, 0, 1, 0));
         r.Step(50, 50, 2100);
         Assert.That(r.Value(), Is.Null);
         Assert.That(r.Sent.First(s => s[3] == 244)[6], Is.Zero);
