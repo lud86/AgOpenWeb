@@ -68,7 +68,8 @@ public class LocalIsoBridgeTests
         Assert.That(bus, Has.Count.EqualTo(1));
         a.Send(Packet(2, new byte[20]));
         Assert.That(Next(a), Is.Not.Null);
-        b.Send(Packet(5)); Next(b);
+        Assert.That(Next(b), Is.Not.Null, "the two still hear each other");
+        b.Send(Packet(5)); Thread.Sleep(100);
         bridge.ToClients(1, default, true);
         Assert.That(Next(b), Is.Null);
     }
