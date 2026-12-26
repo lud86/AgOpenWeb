@@ -281,6 +281,19 @@ public class IsobusToolTests
         Assert.That(_tools.GetAvailableProfiles(), Has.Count.EqualTo(2));
     }
 
+    [TestCase(10, 0b101UL)] // every section of the implement asked for: ours are turned into its own
+    [TestCase(8, 0b1UL)]    // the task controller groups them itself
+    public void Sections_are_turned_only_for_a_task_controller_that_asks_for_them_all(int count, ulong sent)
+    {
+        var p = new Pool(7, "Semoir");
+        int root = p.Element(1, "d", 0);
+        p.Boom(root, "Engrais", -1500, 3000, 3000).Boom(root, "Graine", -1500, Eight);
+        File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "tc", "7")).FullName, "L.ddop"), p.Bytes);
+        Run(Service(), count);
+        Assert.That(_store.NumSections, Is.EqualTo(8));
+        Assert.That(IsobusSectionMap.Apply(1), Is.EqualTo(sent));
+    }
+
     [Test]
     public void Without_the_description_the_screen_says_so()
     {

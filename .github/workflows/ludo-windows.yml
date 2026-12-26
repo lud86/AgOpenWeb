@@ -100,13 +100,23 @@ jobs:
           sudo ip link add vcan0 type vcan; ip link show vcan0
           sudo ip link set vcan0 up
           sudo ip link add aog0 type dummy && sudo ip addr add 192.168.5.10/24 brd 192.168.5.255 dev aog0 && sudo ip link set aog0 up
-          git clone -q --depth 1 -b officiel/isobridge-tc https://github.com/lud86/AOG-TaskController.git "$RUNNER_TEMP/tc"
-          cmake -S "$RUNNER_TEMP/tc" -B "$RUNNER_TEMP/tc/build" -G Ninja -DCMAKE_BUILD_TYPE=Release > "$RUNNER_TEMP/cmake.log" 2>&1 || { tail -40 "$RUNNER_TEMP/cmake.log"; exit 1; }
-          cmake --build "$RUNNER_TEMP/tc/build" --target AOG-TaskController aog_virtual_implement > "$RUNNER_TEMP/build.log" 2>&1 || { tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
           pip install -q pyshp pyproj --break-system-packages
-          mkdir -p "$RUNNER_TEMP/modulation"
-          python3 -u Tests/ludo/essai_modulation.py "$RUNNER_TEMP/app" "$(find "$RUNNER_TEMP/tc/build" -type f -name AOG-TaskController | head -1)" \
-            "$(find "$RUNNER_TEMP/tc/build" -type f -name aog_virtual_implement | head -1)" "$RUNNER_TEMP/modulation"
+          tc() { # <dossier> <dépôt> <branche>
+            git clone -q --depth 1 -b "$3" "https://github.com/$2.git" "$RUNNER_TEMP/$1" || return 1
+            cmake -S "$RUNNER_TEMP/$1" -B "$RUNNER_TEMP/$1/build" -G Ninja -DCMAKE_BUILD_TYPE=Release > "$RUNNER_TEMP/cmake.log" 2>&1 || { tail -40 "$RUNNER_TEMP/cmake.log"; exit 1; }
+            cmake --build "$RUNNER_TEMP/$1/build" --target AOG-TaskController aog_virtual_implement > "$RUNNER_TEMP/build.log" 2>&1 || { tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+          }
+          essai() { # <dossier du TC> [rampes]
+            mkdir -p "$RUNNER_TEMP/essai-$1"
+            python3 -u Tests/ludo/essai_modulation.py "$RUNNER_TEMP/app" "$(find "$RUNNER_TEMP/$1/build" -type f -name AOG-TaskController | head -1)" \
+              "$(find "$RUNNER_TEMP/$1/build" -type f -name aog_virtual_implement | head -1)" "$RUNNER_TEMP/essai-$1" ${2:-}
+          }
+          tc tc lud86/AOG-TaskController officiel/isobridge-tc
+          essai tc
+          # Celui qui commande chaque rampe d'un outil à plusieurs produits (pas encore dans le develop officiel au 26/12/2026).
+          tc rampes AgOpenGPS-Official/AOG-TaskController feature/per-boom-section-control || tc rampes AgOpenGPS-Official/AOG-TaskController develop
+          sleep 5
+          essai rampes rampes
 
       - name: Compiler pour Windows
         if: steps.merge.outputs.build == 'true'

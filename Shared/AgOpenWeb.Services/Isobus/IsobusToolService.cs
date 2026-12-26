@@ -151,7 +151,9 @@ public sealed class IsobusToolService : IDisposable
                 if (known == null || known.Profile == active || active != _activeThen) _settled = true; // there, or the operator chose another
                 else if (_activity() == Activity.Idle) work = Load(known.Profile);
             }
-            IsobusSectionMap.Set(InUse() ? _found!.Layout.Map : null);
+            // Only for a task controller that asks for every section of the implement: it can group those that lie
+            // over each other itself (groupOverlappingSections), and then its count is the tool's.
+            IsobusSectionMap.Set(InUse() && _count == _found!.Pool.SectionCount ? _found.Layout.Map : null);
         }
         if (work != null) _onLoop(work);
     }
@@ -181,10 +183,11 @@ public sealed class IsobusToolService : IDisposable
         {
             if (!ulong.TryParse(Path.GetFileName(dir), NumberStyles.None, CultureInfo.InvariantCulture, out _)) continue;
             var file = new DirectoryInfo(dir).EnumerateFiles("*.ddop").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
-            if (file != null && Read(file) is { } f && f.Pool.SectionCount == count) all.Add((file.LastWriteTimeUtc, f));
+            if (file != null && Read(file) is { } f && (f.Pool.SectionCount == count || f.Layout.Widths.Count == count)) all.Add((file.LastWriteTimeUtc, f));
         }
         var listed = all.Where(a => _names.Contains(a.Found.Pool.Name)).ToList();
         if (listed.Count > 0) all = listed; else if (count == 0) return null;
+        if (all.Any(a => a.Found.Pool.SectionCount == count)) all.RemoveAll(a => a.Found.Pool.SectionCount != count);
         return all.OrderByDescending(a => a.Written).Select(a => a.Found).FirstOrDefault();
     }
 

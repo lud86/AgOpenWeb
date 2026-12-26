@@ -2,8 +2,9 @@
 # Copyright (C) 2026 AgOpenWeb Contributors
 # SPDX-License-Identifier: Apache-2.0
 # Essai complet de la modulation : AgOpenWeb + le vrai AOG-TaskController + un outil ISOBUS virtuel sur vcan0.
-# usage : essai_modulation.py <dossier AgOpenWeb> <AOG-TaskController> <aog_virtual_implement> <dossier de travail>
-import base64, json, os, pathlib, socket, struct, subprocess, sys, threading, time, urllib.request
+# usage : essai_modulation.py <dossier AgOpenWeb> <AOG-TaskController> <aog_virtual_implement> <dossier de travail> [rampes]
+# rampes : ce TC commande chaque rampe de l'outil ; sans ça, on vérifie seulement ce qu'AgOpenWeb lui demande.
+import base64, json, os, pathlib, re, socket, struct, subprocess, sys, threading, time, urllib.request
 import shapefile
 from pyproj import CRS, Transformer
 from playwright.sync_api import sync_playwright
@@ -126,10 +127,15 @@ try:
         iso = lambda: page.evaluate('statusBar.isobus && [statusBar.isobus.sectionControl, statusBar.isobus.reported.map(Number).join("")]')
         send('section.manual'); page.wait_for_timeout(1500); print('tronçons :', iso())
         if not iso()[0]: send('isobus.sectionControl')
-        attendre('les 14 tronçons de l’outil ouverts', lambda: iso()[1] == '1' * 14)
-        send('section.toggle|0'); attendre('1 rang fermé : graine 1 seule', lambda: iso()[1] == '11' + '01111111' + '1111')
-        send('section.toggle|1'); attendre('2 rangs fermés : micro 1 aussi', lambda: iso()[1] == '11' + '00111111' + '0111')
-        send('section.toggle|2'); send('section.toggle|3'); attendre('4 rangs fermés : moitié de l’engrais', lambda: iso()[1] == '01' + '00001111' + '0011')
+        def demande():
+            if len(sys.argv) > 5: return iso()[1]
+            d = re.findall(r'Section demand \(PGN 229\): (all off|all on|\d+ on: \S+)', (work/'tc.log').read_text(errors='replace'))
+            on = {n for a, b in re.findall(r'(\d+)(?:-(\d+))?', d[-1].split(': ')[1]) for n in range(int(a), int(b or a)+1)} if d and ': ' in d[-1] else set()
+            return ''.join('1' if n in on else '0' for n in range(1, 15))
+        attendre('les 14 tronçons de l’outil ouverts', lambda: demande() == '1' * 14)
+        send('section.toggle|0'); attendre('1 rang fermé : graine 1 seule', lambda: demande() == '11' + '01111111' + '1111')
+        send('section.toggle|1'); attendre('2 rangs fermés : micro 1 aussi', lambda: demande() == '11' + '00111111' + '0111')
+        send('section.toggle|2'); send('section.toggle|3'); attendre('4 rangs fermés : moitié de l’engrais', lambda: demande() == '01' + '00001111' + '0011')
         page.wait_for_timeout(800); shot(page, 'troncons')
         page.set_viewport_size({'width': 1024, 'height': 640}); page.wait_for_timeout(1000); shot(page, 'petit'); page.set_viewport_size({'width': 1280, 'height': 800})
         send('section.manual'); page.wait_for_timeout(500); page.reload(); page.wait_for_function('typeof iHoldControl !== "undefined" && iHoldControl === true && config', timeout=60000)
