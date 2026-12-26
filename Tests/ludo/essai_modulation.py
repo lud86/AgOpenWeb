@@ -37,8 +37,12 @@ def ecoute():
             if ddi in (6, 11, 158): bus.append((time.time(), ddi, v, d[0] >> 4 | d[1] << 4))
 threading.Thread(target=ecoute, daemon=True).start()
 def run(name, args, **env): return subprocess.Popen([str(a) for a in args], cwd=work, env={**os.environ, **env}, stdout=open(work/(name+'.log'), 'w'), stderr=subprocess.STDOUT)
+(data/'AgOpenWeb'/'task-controller.json').write_text(json.dumps({'Auto': True, 'Adapter': 'socketcan' if len(sys.argv) > 5 else 'ISOBridge', 'Channel': 'vcan0' if len(sys.argv) > 5 else '127.0.0.1', 'Instance': 1, 'Program': str(tc) if len(sys.argv) > 5 else ''}))
 ps = [run('app', [app/'AgOpenWeb.Desktop', '--headless'], AGOPENWEB_DATA=str(data), XDG_CONFIG_HOME=str(work/'conf')),
-      run('tc', [tc, '--can_adapter=socketcan', '--can_channel=vcan0'], XDG_CONFIG_HOME=str(work/'conf'))]
+      ]
+# Avec « rampes », c'est AgOpenWeb qui lance le TC et qui l'arrête ; sinon on le lance ici pour lire son journal.
+LANCE = len(sys.argv) > 5
+if not LANCE: ps.append(run('tc', [tc, '--can_adapter=socketcan', '--can_channel=vcan0'], XDG_CONFIG_HOME=str(work/'conf')))
 def shot(page, name):
     page.screenshot(path=str(work/(name+'.jpg')), type='jpeg', quality=55)
     b = base64.b64encode((work/(name+'.jpg')).read_bytes()).decode()
@@ -148,6 +152,9 @@ try:
         ps.append(run('outil', [tool, '--can_adapter=socketcan', '--can_channel=vcan0', '--preset=seeder']))
         attendre('outil rebranché : repris tout seul', lambda: it().get('active') and it().get('said') == 'picked', 60); assert outils() == avant; print('OK   pas recréé')
         ps[-1].terminate(); attendre('outil débranché : plus de bouton', lambda: not page.locator('#rn-ratemap').is_visible(), 40)
+    if LANCE:
+        assert not subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; ps[0].send_signal(2); ps[0].wait(30); time.sleep(1)
+        assert subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; print('OK   TC lancé puis arrêté par AgOpenWeb')
     print('ESSAI MODULATION RÉUSSI')
 finally:
     for p in ps: p.terminate()

@@ -11,6 +11,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Services.Interfaces;
@@ -29,11 +30,11 @@ namespace AgOpenWeb.Services.Isobus;
 /// Threads: UDP's thread, a timer of its own and the web commands, all under one lock; settings are changed only in
 /// <c>onLoop</c> (the host loop), never with the lock held.
 /// </summary>
-public sealed class IsobusToolService : IDisposable
+public sealed partial class IsobusToolService : IDisposable
 {
     public const string FileName = "isobus-tools.json";
-    private const byte TcSource = 0x80, PgnHeartbeat = 0xF0, PgnElements = 0xF6;
-    private const long Never = long.MinValue / 2, AliveMs = 1500, SettleMs = 2000, GoneMs = 5000;
+    private const byte TcSource = 0x80, PgnHeartbeat = 0xF0, PgnElements = 0xF6, PgnMessage = 0xDD;
+    private const long Never = long.MinValue / 2, AliveMs = 1500, SettleMs = 2000, GoneMs = 5000, WidthMs = 8000;
 
     /// <summary>What the operator is doing: a tool changes by itself only when idle, and on a press unless working.</summary>
     public enum Activity { Idle, FieldOpen, Working }
@@ -95,7 +96,7 @@ public sealed class IsobusToolService : IDisposable
 
     private void OnData(object? sender, UdpDataReceivedEventArgs e)
     {
-        if (e.PGN is not (PgnHeartbeat or PgnElements)) return;
+        if (e.PGN is not (PgnHeartbeat or PgnElements or PgnMessage)) return;
         var data = e.Data;
         if (data.Length < 6 || data[2] != TcSource || data.Length < data[4] + 5) return;
         var b = data.AsSpan(5, data[4]);
@@ -108,6 +109,13 @@ public sealed class IsobusToolService : IDisposable
                 _counts[b[1]] = _heard;
                 return;
             }
+            if (e.PGN == PgnMessage)
+            {
+                // Said once when an implement connects: "Implement: ZA-TS (16 sections, 36.00 m)".
+                if (WidthSaid().Match(Encoding.UTF8.GetString(b)) is { Success: true } m)
+                    _said = (int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), _now());
+                return;
+            }
             if (b.Length < 4) return;
             int generation = BinaryPrimitives.ReadUInt16LittleEndian(b);
             if (generation != _generation) { _generation = generation; _names.Clear(); }
@@ -115,6 +123,13 @@ public sealed class IsobusToolService : IDisposable
             else if (b.Length >= 12) _names.Add(BinaryPrimitives.ReadUInt64LittleEndian(b[4..]));
         }
     }
+
+    [GeneratedRegex(@"Implement: .*\((\d{1,3}) sections, (\d{1,3}\.\d+) m\)")]
+    private static partial Regex WidthSaid();
+    private (int Sections, double Width, long At) _said = (0, 0, Never);
+
+    // The width the task controller said for the implement that is there now, or null.
+    private double? SaidWidth() => _said.Sections == _count && _said.At > _since - 10000 ? _said.Width : null;
 
     /// <summary>Twice a second.</summary>
     public void Tick()
@@ -142,6 +157,12 @@ public sealed class IsobusToolService : IDisposable
             {
                 _found = Find(_count);
                 _missing = _found == null;
+                // Its description has no width: wait for the one the task controller says, a moment later.
+                if (_found != null && NoWidth(_found))
+                {
+                    if (SaidWidth() is { } said) _found = _found with { Layout = ImplementLayout.From(_found.Pool, said) };
+                    else if (now - _since < WidthMs) _found = null;
+                }
                 if (_found != null) { _activeThen = _store.ActiveToolProfileName; _settled = false; }
             }
             if (_found != null && !_settled && !_applying)
@@ -157,6 +178,11 @@ public sealed class IsobusToolService : IDisposable
         }
         if (work != null) _onLoop(work);
     }
+
+    private static bool NoWidth(Found f) => f.Layout.Notes.Contains(ImplementLayout.NoteWidth);
+
+    // Without a width there is nothing to compare: the tool keeps what it has.
+    private static bool Changed(Known? known, Found f) => known != null && !NoWidth(f) && known.Stamp != f.Layout.Stamp;
 
     private void Forget() { _found = null; _missing = false; _count = -1; _settled = false; }
 
@@ -330,7 +356,7 @@ public sealed class IsobusToolService : IDisposable
                 w.WriteString("profile", known?.Profile ?? "");
                 w.WriteBoolean("active", known != null && known.Profile == _store.ActiveToolProfileName);
                 w.WriteBoolean("waiting", !_settled);
-                w.WriteBoolean("changed", known != null && known.Stamp != f.Layout.Stamp);
+                w.WriteBoolean("changed", Changed(known, f));
                 w.WriteBoolean("sameSections", _store.NumSections == f.Layout.Widths.Count);
                 w.WriteNumber("width", Math.Round(f.Layout.Width, 2));
                 w.WriteNumber("sections", f.Layout.Widths.Count);

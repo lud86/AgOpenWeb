@@ -1,0 +1,231 @@
+// AgOpenWeb
+// Copyright (C) 2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Threading;
+
+namespace AgOpenWeb.Services.Isobus;
+
+/// <summary>
+/// Starts AOG-TaskController beside the app and stops it with the app, as AgIO does for AgOpenGPS (lud86 fork). It is
+/// started only when the box answers on its ISOBridge (the task controller gives up at once otherwise) and none runs
+/// yet; one started by hand or by AgIO is left alone. One that ends is started again, less and less often.
+/// <para>A screen may turn it on or off and give the box's address. The program's own path is found on this computer or
+/// written in <c>task-controller.json</c> by hand: it is never taken from a screen, or anyone on the network could have
+/// this computer run a program of their choice.</para>
+/// Threads: a timer of its own and the web commands, under one lock; the box is asked outside it.
+/// </summary>
+public sealed class TaskControllerLauncher : IDisposable
+{
+    public const string FileName = "task-controller.json", ProgramName = "AOG-TaskController", Bridge = "ISOBridge";
+    private const int BridgePort = 9200;
+
+    /// <summary>What is kept in the file. Channel is the box's address for the ISOBridge.</summary>
+    public sealed record Settings(bool Auto = true, string Adapter = Bridge, string Channel = "192.168.5.126", int Instance = 1, string Program = "");
+
+    private readonly object _lock = new();
+    private readonly string _file;
+    private readonly Func<bool> _heard;
+    private Settings _settings;
+    private Process? _ours;
+    private Timer? _timer;
+    private int _busy, _failures;
+    private long _next, _startedAt;
+    private bool _stopped;
+    private string _state = "off";
+
+    /// <param name="heard">Whether a task controller's heartbeat is heard.</param>
+    public TaskControllerLauncher(string dataFolder, Func<bool> heard)
+    {
+        _file = Path.Combine(dataFolder, FileName);
+        _heard = heard;
+        _settings = Read();
+    }
+
+    public void Start() => _timer ??= new Timer(_ =>
+    {
+        if (Interlocked.Exchange(ref _busy, 1) != 0) return;
+        try { Tick(); }
+        catch (Exception ex) { Debug.WriteLine($"[TaskController] {ex}"); }
+        finally { Volatile.Write(ref _busy, 0); }
+    }, null, 2000, 1000);
+
+    /// <summary>off, noprogram, nobridge, full, starting, running, silent (it runs but isn't heard), failed.</summary>
+    public string State { get { lock (_lock) return _state; } }
+
+    private void Set(string state) { lock (_lock) _state = state; }
+
+    public void Tick()
+    {
+        Settings s;
+        bool running;
+        long now = Environment.TickCount64;
+        lock (_lock)
+        {
+            if (_stopped) return;
+            s = _settings;
+            running = _ours is { HasExited: false };
+            if (_ours != null && !running)
+            {
+                // It ran well for a while: a new count. Else wait 5, 10, 20 s, at most a minute.
+                _failures = now - _startedAt > 60000 ? 0 : _failures + 1;
+                _next = now + Math.Min(60000, 5000 << Math.Min(_failures, 4));
+                _ours.Dispose(); _ours = null;
+                _state = "failed";
+            }
+        }
+        if (_heard()) { Set("running"); return; }
+        if (running) { Set(now - _startedAt > 15000 ? "silent" : "starting"); return; }
+        if (!s.Auto) { Set("off"); return; }
+        if (now < _next) return;
+        if (AnotherRuns()) { Set("silent"); return; }
+        var program = FindProgram(s);
+        if (program == null) { Set("noprogram"); return; }
+        if (s.Adapter == Bridge)
+        {
+            var answer = AskBridge(s.Channel);
+            if (answer != "ok") { Set(answer); return; }
+        }
+        lock (_lock)
+        {
+            if (_stopped || _settings != s) return;
+            try
+            {
+                _ours = Process.Start(StartInfo(program, s));
+                _startedAt = now;
+                _state = "starting";
+            }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
+            {
+                _next = now + 60000; _state = "failed";
+            }
+        }
+    }
+
+    /// <summary>The options AgIO gives it, for this box.</summary>
+    public static ProcessStartInfo StartInfo(string program, Settings s)
+    {
+        var info = new ProcessStartInfo(program) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(program) ?? "" };
+        foreach (var a in new[] { "--can_adapter=" + s.Adapter, "--can_channel=" + s.Channel, "--tc_number_mode=manual",
+            FormattableString.Invariant($"--tc_function_instance={s.Instance}"), "--tecu_enabled=false" }) info.ArgumentList.Add(a);
+        return info;
+    }
+
+    private static bool AnotherRuns()
+    {
+        var found = Process.GetProcessesByName(ProgramName);
+        foreach (var p in found) p.Dispose();
+        return found.Length > 0;
+    }
+
+    private static string? FindProgram(Settings s)
+    {
+        if (s.Program.Length > 0) return File.Exists(s.Program) ? s.Program : null;
+        var exe = OperatingSystem.IsWindows() ? ProgramName + ".exe" : ProgramName;
+        var folders = new List<string> { Path.Combine(AppContext.BaseDirectory, ProgramName), AppContext.BaseDirectory };
+        if (OperatingSystem.IsWindows())
+            foreach (var v in new[] { "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)" })
+                if (Environment.GetEnvironmentVariable(v) is { Length: > 0 } root) folders.Add(Path.Combine(root, ProgramName));
+        return folders.SelectMany(f => new[] { Path.Combine(f, "bin", exe), Path.Combine(f, exe) }).FirstOrDefault(File.Exists);
+    }
+
+    /// <summary>Says hello to the box's ISOBridge and goodbye again: ok, nobridge (no answer) or full.</summary>
+    public static string AskBridge(string address, int port = BridgePort)
+    {
+        if (!IPAddress.TryParse(address, out var ip)) return "nobridge";
+        try
+        {
+            using var udp = new UdpClient(AddressFamily.InterNetwork);
+            udp.Client.ReceiveTimeout = 400;
+            udp.Connect(ip, port);
+            var hello = new byte[28];
+            hello[0] = (byte)'A'; hello[1] = (byte)'C'; hello[2] = 1; hello[3] = 2; hello[8] = 1;
+            "AgOpenWeb"u8.CopyTo(hello.AsSpan(12));
+            for (int i = 0; i < 3; i++)
+            {
+                hello[4] = (byte)i;
+                udp.Send(hello);
+                long until = Environment.TickCount64 + 400;
+                while (Environment.TickCount64 < until)
+                {
+                    byte[] r;
+                    try { IPEndPoint? from = null; r = udp.Receive(ref from); }
+                    catch (SocketException) { break; } // nothing, or the port is closed
+                    if (r.Length < 9 || r[0] != 'A' || r[1] != 'C' || r[3] != 3) continue; // bus frames
+                    udp.Send(new byte[] { (byte)'A', (byte)'C', 1, 5, 3, 0, 0, 0 });
+                    return r[8] == 0xFF ? "full" : "ok";
+                }
+            }
+        }
+        catch (SocketException) { } // no network
+        return "nobridge";
+    }
+
+    /// <summary><c>tcrun.auto|0 or 1</c>, <c>tcrun.address|192.168.5.126</c>. Both take effect at once.</summary>
+    public void Command(string cmd, string arg)
+    {
+        Process? old = null;
+        lock (_lock)
+        {
+            var s = _settings;
+            if (cmd == "tcrun.auto") s = s with { Auto = arg == "1" };
+            else if (cmd == "tcrun.address" && IPAddress.TryParse(arg.Trim(), out var ip) && ip.AddressFamily == AddressFamily.InterNetwork
+                && arg.Trim() == ip.ToString()) s = s with { Channel = ip.ToString() };
+            if (s == _settings) return;
+            if (!s.Auto || s.Channel != _settings.Channel) { old = _ours; _ours = null; }
+            _settings = s; _next = 0; _failures = 0;
+            Save();
+        }
+        if (old != null) End(old);
+    }
+
+    public string StateJson()
+    {
+        lock (_lock) return JsonSerializer.Serialize(new { state = _state, auto = _settings.Auto, address = _settings.Channel, bridge = _settings.Adapter == Bridge });
+    }
+
+    // Closed as AgIO does it (its window is told to), and ended if it doesn't.
+    private static void End(Process p)
+    {
+        try
+        {
+            if (!p.HasExited && !(OperatingSystem.IsWindows() && p.CloseMainWindow() && p.WaitForExit(3000))) p.Kill();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException) { }
+        finally { p.Dispose(); }
+    }
+
+    public void Dispose()
+    {
+        Process? ours;
+        lock (_lock) { _stopped = true; ours = _ours; _ours = null; }
+        _timer?.Dispose();
+        if (ours != null) End(ours);
+    }
+
+    private Settings Read()
+    {
+        try { if (File.Exists(_file)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(_file)) ?? new(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        return new();
+    }
+
+    private void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+            File.WriteAllText(_file, JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Debug.WriteLine($"[TaskController] {ex.Message}"); }
+    }
+}

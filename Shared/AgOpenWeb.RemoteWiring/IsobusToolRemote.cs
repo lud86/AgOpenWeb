@@ -18,6 +18,7 @@ namespace AgOpenWeb.RemoteWiring;
 internal static class IsobusToolRemote
 {
     private static IsobusToolService? _service;
+    private static TaskControllerLauncher? _launcher;
 
     public static void Start(RemoteServerHost server, IServiceProvider services, MainViewModel vm)
     {
@@ -28,8 +29,15 @@ internal static class IsobusToolRemote
                 : vm.IsFieldOpen ? IsobusToolService.Activity.FieldOpen : IsobusToolService.Activity.Idle,
             work => ui.Post(work), AppDataRoot.Documents);
         _service = tool;
-        server.IsobusTool = tool.StateJson;
+        var isobus = services.GetRequiredService<IIsobusTaskControllerService>();
+        // A computer's work: a phone or tablet of its own can't run another program.
+        var launcher = OperatingSystem.IsWindows() || (OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid())
+            ? new TaskControllerLauncher(AppDataRoot.Documents, () => isobus.Status.IsAlive) : null;
+        _launcher = launcher;
+        string State() => launcher == null ? tool.StateJson() : tool.StateJson()[..^1] + ",\"run\":" + launcher.StateJson() + "}";
+        server.IsobusTool = State;
         tool.Start();
+        launcher?.Start();
 
         string sent = "";
         int busy = 0;
@@ -38,7 +46,7 @@ internal static class IsobusToolRemote
             if (Interlocked.Exchange(ref busy, 1) != 0) return;
             try
             {
-                var state = tool.StateJson();
+                var state = State();
                 if (state != sent) { sent = state; server.BroadcastIsobusTool(state); }
             }
             finally { Volatile.Write(ref busy, 0); }
@@ -47,11 +55,16 @@ internal static class IsobusToolRemote
         {
             timer.Dispose();
             tool.Dispose();
+            launcher?.Dispose();
+            if (_launcher == launcher) _launcher = null;
             if (_service == tool) _service = null;
         };
     }
 
-    public static void Command(string cmd) => _service?.Command(cmd);
+    public static void Command(string cmd, string arg)
+    {
+        if (cmd.StartsWith("tcrun.", StringComparison.Ordinal)) _launcher?.Command(cmd, arg); else _service?.Command(cmd);
+    }
 
     /// <summary>After the picker's <c>profile.rename</c> (kind, old and new name, tab-separated) went through.</summary>
     public static void Renamed(string arg)

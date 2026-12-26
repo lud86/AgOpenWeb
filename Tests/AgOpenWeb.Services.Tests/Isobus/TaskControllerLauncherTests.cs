@@ -1,0 +1,59 @@
+// AgOpenWeb
+// Copyright (C) 2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading.Tasks;
+using AgOpenWeb.Services.Isobus;
+using NUnit.Framework;
+
+namespace AgOpenWeb.Services.Tests.Isobus;
+
+/// <summary>Starting AOG-TaskController beside the app (lud86 fork).</summary>
+[TestFixture]
+public class TaskControllerLauncherTests
+{
+    [TestCase(0, "ok")]
+    [TestCase(0xFF, "full")]
+    public void The_box_is_asked_and_told_goodbye(int slot, string expected)
+    {
+        using var box = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        box.Client.ReceiveTimeout = 5000;
+        byte[] hello = System.Array.Empty<byte>(), bye = hello;
+        var answers = Task.Run(() =>
+        {
+            IPEndPoint? from = null;
+            hello = box.Receive(ref from);
+            box.Send(new byte[] { (byte)'A', (byte)'C', 1, 1, 0, 0, 0, 0, 0 }, from); // a bus frame first
+            var ack = new byte[36]; ack[0] = (byte)'A'; ack[1] = (byte)'C'; ack[2] = 1; ack[3] = 3; ack[8] = (byte)slot;
+            box.Send(ack, from);
+            bye = box.Receive(ref from);
+        });
+        Assert.That(TaskControllerLauncher.AskBridge("127.0.0.1", ((IPEndPoint)box.Client.LocalEndPoint!).Port), Is.EqualTo(expected));
+        answers.Wait();
+        Assert.That((hello.Length, hello[3], bye[3]), Is.EqualTo((28, (byte)2, (byte)5)));
+    }
+
+    [Test]
+    public void No_answer_is_said_and_only_an_address_is_taken_from_a_screen()
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            using var l = new TaskControllerLauncher(dir, () => false);
+            l.Command("tcrun.address", "192.168.1.7 --x=y"); l.Command("tcrun.address", "1");
+            Assert.That(l.StateJson(), Does.Contain("192.168.5.126"));
+            l.Command("tcrun.address", "192.168.1.7"); l.Command("tcrun.auto", "0");
+            l.Tick();
+            Assert.That(l.State, Is.EqualTo("off"));
+            using var again = new TaskControllerLauncher(dir, () => true);
+            Assert.That(again.StateJson(), Does.Contain("192.168.1.7").And.Contain("\"auto\":false"));
+            again.Tick();
+            Assert.That(again.State, Is.EqualTo("running"));
+            Assert.That(TaskControllerLauncher.AskBridge("not an address"), Is.EqualTo("nobridge"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}

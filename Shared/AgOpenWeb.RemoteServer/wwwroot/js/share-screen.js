@@ -16,6 +16,9 @@ const ShareScreen = (() => {
       waiting: 'Close the field to switch to it, or press the button.', changed: 'The implement now describes itself differently from the saved tool.', sections: 'Its number of sections was changed by hand: the implement expects {n}.',
       updateSure: 'Replace the widths, the offset and the hitch of “{p}” with what the implement says? Its other settings stay.',
       check: 'Check in the tool’s settings:', notes: { width: 'the width (the implement doesn’t say it)', hitch: 'the hitch: mounted or towed', length: 'the distance behind the tractor', many: 'the sections (more than 64)' },
+      run: { off: 'AOG-TaskController is not running.', starting: 'Starting AOG-TaskController…', silent: 'AOG-TaskController runs but isn’t heard. Check its network (192.168.5) and the Windows firewall.', noprogram: 'AOG-TaskController isn’t installed on this tablet.',
+        nobridge: 'The box doesn’t answer on its ISOBridge at {a}. On its web page, set “Liaison PC” to “Les deux”.', full: 'All the box’s ISOBridge places are taken: close another program that uses it.', failed: 'AOG-TaskController stopped. It will be started again.', running: '' },
+      autorun: 'Start with AgOpenWeb', yes: 'YES', no: 'NO', address: 'Box address', badaddress: 'Four numbers, such as 192.168.5.126',
       control: 'Section control', auto: 'AUTO', manual: 'MANUAL', dosers: 'Rates', nomap: 'no map', applied: 'applied', viewonly: 'View only: another screen has control',
       said: { created: 'New tool saved: {p}', made: 'New tool saved and in use: {p}', picked: 'Tool in use: {p}', updated: 'Tool updated: {p}', save: 'The tool couldn’t be saved or read.', working: 'Turn AutoSteer and the sections off first.' },
     },
@@ -26,6 +29,9 @@ const ShareScreen = (() => {
       waiting: 'Ferme le champ pour passer sur cet outil, ou appuie sur le bouton.', changed: 'L’outil se décrit autrement que l’outil enregistré.', sections: 'Le nombre de tronçons a été changé à la main : l’outil en attend {n}.',
       updateSure: 'Remplacer les largeurs, le décalage et l’attelage de « {p} » par ce que dit l’outil ? Ses autres réglages restent.',
       check: 'À vérifier dans les réglages de l’outil :', notes: { width: 'la largeur (l’outil ne la donne pas)', hitch: 'l’attelage : porté ou traîné', length: 'la distance derrière le tracteur', many: 'les tronçons (plus de 64)' },
+      run: { off: 'AOG-TaskController n’est pas lancé.', starting: 'Démarrage d’AOG-TaskController…', silent: 'AOG-TaskController tourne mais n’est pas entendu. Vérifie son réseau (192.168.5) et le pare-feu Windows.', noprogram: 'AOG-TaskController n’est pas installé sur cette tablette.',
+        nobridge: 'Le boîtier ne répond pas en ISOBridge à l’adresse {a}. Sur sa page web, mets « Liaison PC » sur « Les deux ».', full: 'Toutes les places ISOBridge du boîtier sont prises : ferme un autre programme qui l’utilise.', failed: 'AOG-TaskController s’est arrêté. Il va être relancé.', running: '' },
+      autorun: 'Démarrer avec AgOpenWeb', yes: 'OUI', no: 'NON', address: 'Adresse du boîtier', badaddress: 'Quatre nombres, par exemple 192.168.5.126',
       control: 'Coupure de tronçons', auto: 'AUTO', manual: 'MANUEL', dosers: 'Doses', nomap: 'pas de carte', applied: 'appliquée', viewonly: 'Lecture seule : un autre écran a la main',
       said: { created: 'Nouvel outil enregistré : {p}', made: 'Nouvel outil enregistré et utilisé : {p}', picked: 'Outil utilisé : {p}', updated: 'Outil mis à jour : {p}', save: 'L’outil n’a pas pu être enregistré ou lu.', working: 'Coupe d’abord l’autoguidage et les tronçons.' },
     },
@@ -65,10 +71,10 @@ const ShareScreen = (() => {
 
   // Rebuilt only when something in it differs, so a press is never lost.
   function render() {
-    if (!shown()) return;
+    if (!shown() || (document.activeElement && document.activeElement.id === 'tc-address')) return; // being typed in
     const t = T(), iso = statusBar && statusBar.isobus, dosers = RateMap.lines(), cells = iso ? iso.reported : [];
     const { event, said, ...rest } = s || {};
-    const key = JSON.stringify([rest, iso && iso.sectionControl, cells, dosers, I18n.language]);
+    const key = JSON.stringify([rest, iso && iso.sectionControl, cells, dosers, I18n.language, iHoldControl]);
     if (key === built) return;
     built = key;
     const link = s ? s.link : 'off', scroll = body.scrollTop;
@@ -76,7 +82,9 @@ const ShareScreen = (() => {
     dot.className = 'vt-dot ' + (link === 'off' ? 'bad' : link === 'found' && s.active ? 'ok' : 'wait');
     body.innerHTML = '';
     const a = box();
-    if (link !== 'found') a.append(el('div', '', fill(t[link], { n: cells.length })));
+    const run = s && s.run;
+    if (link === 'off' && run) a.append(el('div', '', fill(t.run[run.state] || t.off, { a: run.address })));
+    else if (link !== 'found') a.append(el('div', '', fill(t[link], { n: cells.length })));
     else {
       const num = v => v.toLocaleString(french() ? 'fr' : 'en');
       a.append(el('div', 'font-weight:700;font-size:16px', s.name || s.profile), el('div', 'color:var(--text-2);margin-top:2px', fill(s.sections === 1 ? t.one : t.size, { w: num(s.width), n: s.sections }) + ', ' + t.mount[s.mount]));
@@ -109,6 +117,20 @@ const ShareScreen = (() => {
         b.append(el('div', 'flex:1', d.name), right);
         b.addEventListener('click', e => { e.stopPropagation(); RateMap.open(d.key); });
         c.append(b);
+      }
+    }
+    // Starting the task controller: at the bottom, as it is set once.
+    if (run) {
+      const c = box(), line = el('div', 'display:flex;align-items:center;gap:8px'), b = button(run.auto ? t.yes : t.no, () => transport.send('tcrun.auto|' + (run.auto ? 0 : 1)), run.auto ? '#1f8f3f' : '');
+      b.style.flex = '0 0 90px'; line.append(el('div', 'flex:1', t.autorun), b); c.append(line);
+      if (run.bridge) {
+        const i = el('input', 'width:150px;height:44px;text-align:center'); i.className = 'cfg-num'; i.id = 'tc-address'; i.type = 'text'; i.inputMode = 'decimal'; i.value = run.address; i.readOnly = !iHoldControl;
+        i.addEventListener('change', () => {
+          const v = i.value.trim().replace(/,/g, '.');
+          if (/^(\d{1,3})(\.\d{1,3}){3}$/.test(v) && v.split('.').every(x => +x < 256)) transport.send('tcrun.address|' + v.split('.').map(Number).join('.')); else { showToast(t.badaddress); i.value = run.address; }
+        });
+        i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); });
+        const l2 = el('div', 'display:flex;align-items:center;gap:8px;margin-top:6px'); l2.append(el('div', 'flex:1', t.address), i); c.append(l2);
       }
     }
     body.scrollTop = scroll;

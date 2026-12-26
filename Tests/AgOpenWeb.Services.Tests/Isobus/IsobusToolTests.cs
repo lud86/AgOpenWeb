@@ -294,6 +294,34 @@ public class IsobusToolTests
         Assert.That(IsobusSectionMap.Apply(1), Is.EqualTo(sent));
     }
 
+    // Ludovic's Amazone ZA-TS: a left and a right half of eight sections, no size nor place in the description.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void A_spreader_takes_the_width_it_told_the_task_controller(bool said)
+    {
+        var p = new Pool(7, "ZA-TS");
+        int root = p.Element(1, "d", 0);
+        p.Element(6, "c", root, (157, 3));
+        foreach (var side in new[] { "gauche", "droite" })
+        {
+            int half = p.Element(2, side, root);
+            for (int i = 0; i < 8; i++) p.Element(4, "s", half);
+        }
+        File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "tc", "7")).FullName, "L.ddop"), p.Bytes);
+        var s = Service();
+        Run(s, 16, 1000);
+        var text = Encoding.UTF8.GetBytes("Implement: ZA-TS (16 sections, 36.00 m)");
+        if (said) _udp.DataReceived += Raise.EventWith(new UdpDataReceivedEventArgs { PGN = 0xDD, Data = new byte[] { 0x80, 0x81, 0x80, 0xDD, (byte)(text.Length + 2), 5, 0 }.Concat(text).Append((byte)0).ToArray() });
+        Run(s, 16, 10000);
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("ZA-TS"));
+        Assert.That((_store.NumSections, _store.ActualToolWidth, _store.Tool.IsToolRearFixed), Is.EqualTo((16, said ? 36.0 : 16.0, true)));
+        Assert.That(s.StateJson().Contains("\"width\"]") || s.StateJson().Contains("[\"width\""), Is.EqualTo(!said));
+        // The app started again after the task controller: no width said, the tool as it was.
+        s = Service(); Run(s, 16, 12000);
+        Assert.That(s.StateJson(), Does.Contain("\"changed\":false"));
+        Assert.That(_store.ActualToolWidth, Is.EqualTo(said ? 36.0 : 16.0));
+    }
+
     [Test]
     public void Without_the_description_the_screen_says_so()
     {

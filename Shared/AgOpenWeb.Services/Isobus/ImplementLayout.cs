@@ -42,10 +42,22 @@ public sealed class ImplementLayout
     public string Stamp => string.Create(CultureInfo.InvariantCulture,
         $"{string.Join(',', Widths.Select(w => w.ToString("F2", CultureInfo.InvariantCulture)))}/{Offset:F2}/{Mount}/{Connector}/{FromHitch:F2}/{TrailingHitch:F2}/{ToolToPivot:F2}");
 
-    public static ImplementLayout From(ImplementPool pool)
+    /// <param name="pool">The implement's description.</param>
+    /// <param name="total">The width in m that the implement told the task controller, for one whose description has none
+    /// (a spreader: its width is a setting); shared out over the sections that don't say theirs.</param>
+    public static ImplementLayout From(ImplementPool pool, double? total = null)
     {
         var notes = new List<string>();
         var booms = pool.Booms.Where(b => b.Sections.Count > 0).ToList();
+        // Several booms and not one says where it is: a spreader's or sprayer's left and right halves, one beside the
+        // other. Rows that lie over each other (products) have to say so.
+        if (booms.Count > 1 && booms.All(b => b.Y == null && b.Sections.All(s => s.Y == null)))
+        {
+            booms = new() { new PoolBoom(booms[0].Name, booms[0].X, null, booms.All(b => b.Width != null) ? booms.Sum(b => b.Width) : null,
+                booms.SelectMany(b => b.Sections).ToList()) };
+        }
+        if (booms.Count == 1 && total is > 0 and < 200 && booms[0].Width == null && booms[0].Sections.All(s => s.Width == null))
+            booms[0] = booms[0] with { Width = (int)Math.Round(total.Value * 1000) };
         var rows = booms.Select(b => Row(b, notes)).ToList();
         var main = booms.OrderByDescending(b => b.Sections.Count).FirstOrDefault() ?? pool.Booms.FirstOrDefault(b => b.Width != null);
 
