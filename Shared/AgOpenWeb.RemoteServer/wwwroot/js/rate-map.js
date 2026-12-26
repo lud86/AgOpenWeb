@@ -45,7 +45,7 @@ const RateMap = (() => {
   const COLORS = ['#d73027', '#fc8d59', '#fee08b', '#d9ef8b', '#67a9cf', '#2166ac', '#5e3c99'];
   const T = () => TEXT[String(I18n.language).startsWith('fr') ? 'fr' : 'en'];
   const fill = (t, v) => t.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? '');
-  const num = v => v == null ? '–' : (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 100) / 100).toLocaleString(String(I18n.language).startsWith('fr') ? 'fr' : 'en');
+  const num = v => v == null ? '–' : (Math.abs(v) >= 100 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100).toLocaleString(String(I18n.language).startsWith('fr') ? 'fr' : 'en');
   // s: the host's state; chosen: the doser this screen shows (its key); d: that doser's part of s.
   let s = null, d = null, chosen = '', zones = null, zonesOf = '', classes = [];
   let image = null, imageBox = null, imageFor = null;
