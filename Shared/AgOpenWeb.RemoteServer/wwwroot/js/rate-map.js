@@ -2,43 +2,43 @@
 // Copyright (C) 2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Variable rate from a prescription map (lud86 fork): the button (there while an ISOBUS implement that takes a rate
-// is connected), its page, and the map drawn under the worked area. The host finds and sends the dose
-// (RateMapService). The texts are here, in English and French, and not in i18n/en.json, which upstream regenerates.
+// Variable rate from prescription maps (lud86 fork): the button (there while an ISOBUS implement that takes a rate is
+// connected), its page with one tab per doser of the implement, and the map of the doser chosen there, drawn under the
+// worked area. The host finds and sends the doses (RateMapService). The texts are here, in English and French, and not in i18n/en.json, which upstream regenerates.
 
 const RateMap = (() => {
   const TEXT = {
     en: {
-      title: 'Variable rate', tool: 'Implement', map: 'Map', import: 'Import a map…', remove: 'Remove', nomap: 'No map in this field.', openfield: 'Open a field to import its map.',
+      title: 'Variable rate', tool: 'Dosers', stopAll: 'Stop all', applying: 'Stop the implement for a moment: it can’t take this doser while working.', map: 'Map', import: 'Import a map…', remove: 'Remove', nomap: 'No map for this doser in this field.', openfield: 'Open a field to import its map.',
       hint: 'Shapefile (.shp + .dbf + .prj together, or a .zip) or GeoJSON', zones: '{n} zones', column: 'Dose column', unit: 'Unit in the map',
       percent: 'Percentage applied', none: 'Where the map has no value', Last: 'Last dose of the map', Manual: 'Manual dose', Zero: 'Zero (0)',
-      start: 'Start sending the dose', stop: 'Stop', here: 'Dose here', actual: 'Applied', confirm: 'Start variable rate',
+      start: 'Start this doser', stop: 'Stop this doser', here: 'Dose here', actual: 'Applied', confirm: 'Start variable rate',
       sure: '{tool}: from {min} to {max} {unit} ({p} % of the map). Where the map has no value: {none}. Check the unit before starting.',
-      removeSure: 'Remove the map from this field?', reading: 'Reading the map…', again: 'Ask again', viewonly: 'View only: another screen has control',
+      removeSure: 'Remove this doser’s map from this field?', reading: 'Reading the map…', again: 'Ask again', viewonly: 'View only: another screen has control',
       where: { map: 'from the map', last: 'no value here: last dose', manual: 'no value here: manual dose', zero: 'no value here: zero', default: 'map not entered yet: the implement’s default dose', gps: 'No GPS position: no dose is sent' },
       state: { 0: 'The implement uses its own dose', 1: 'Waiting for the implement…', 2: 'The implement follows the map', 3: 'The implement refused the dose', 4: 'Link lost: the implement’s default dose', 5: 'The implement’s default dose', 6: 'The implement keeps its own dose', 7: 'The implement has not handed the dose back' },
       waiting: 'Waiting for the task controller…',
-      notice: { field: 'Stopped: the field was closed.', gone: 'Stopped: the implement is no longer connected.', other: 'RateController is running: close it, only one program may send the dose.', nomap: 'Import a map first.', notool: 'No implement takes a dose.',
-        unit: 'This unit doesn’t fit the implement.', values: 'This column has no usable dose.', save: 'The map couldn’t be saved in the field’s folder.', unreadable: 'The map saved with this field couldn’t be read: import it again.' },
+      notice: { field: 'Stopped: the field was closed.', gone: 'Stopped: the implement is no longer connected.', other: 'RateController is running: close it, only one program may send the dose.', nomap: 'Import a map first.', notool: 'This doser is not connected.', channels: 'Five dosers at most at the same time.',
+        values: 'This column has no usable dose.', save: 'The map couldn’t be saved in the field’s folder.', unreadable: 'The map saved with this field couldn’t be read: import it again.' },
       refuse: { format: 'File not recognised: .shp + .dbf + .prj, .zip or GeoJSON.', dbf: 'The .dbf file is missing: pick .shp, .dbf and .prj together.', several: 'Several maps in these files: pick only one.', polygons: 'This map has no zones (polygons).',
         columns: 'No column of numbers in this map.', empty: 'This map is empty.', projection: 'Coordinate system not recognised. Export the map in WGS84.', coordinates: 'The coordinates don’t match the coordinate system.', damaged: 'Damaged or incomplete file.',
-        toolarge: 'This map is too large.', far: 'This map is more than 5 km from the open field.', nofield: 'Open a field first.', on: 'Stop variable rate first.', save: 'The map couldn’t be saved in the field’s folder.', link: 'The file couldn’t be sent.' },
+        toolarge: 'This map is too large.', far: 'This map is more than 5 km from the open field.', nofield: 'Open a field first.', on: 'Stop this doser first.', notool: 'This doser is no longer connected.', save: 'The map couldn’t be saved in the field’s folder.', link: 'The file couldn’t be sent.' },
     },
     fr: {
-      title: 'Modulation', tool: 'Outil', map: 'Carte', import: 'Importer une carte…', remove: 'Retirer', nomap: 'Aucune carte dans ce champ.', openfield: 'Ouvre un champ pour importer sa carte.',
+      title: 'Modulation', tool: 'Doseurs', stopAll: 'Tout arrêter', applying: 'Arrête l’outil un instant : il ne peut pas prendre ce doseur en plein travail.', map: 'Carte', import: 'Importer une carte…', remove: 'Retirer', nomap: 'Aucune carte pour ce doseur dans ce champ.', openfield: 'Ouvre un champ pour importer sa carte.',
       hint: 'Shapefile (.shp + .dbf + .prj ensemble, ou un .zip) ou GeoJSON', zones: '{n} zones', column: 'Colonne de la dose', unit: 'Unité de la carte',
       percent: 'Pourcentage appliqué', none: 'Zones sans valeur', Last: 'Dernière dose de la carte', Manual: 'Dose manuelle', Zero: 'Zéro (0)',
-      start: 'Envoyer la dose à l’outil', stop: 'Arrêter', here: 'Dose ici', actual: 'Appliquée', confirm: 'Démarrer la modulation',
+      start: 'Démarrer ce doseur', stop: 'Arrêter ce doseur', here: 'Dose ici', actual: 'Appliquée', confirm: 'Démarrer la modulation',
       sure: '{tool} : de {min} à {max} {unit} ({p} % de la carte). Zones sans valeur : {none}. Vérifie bien l’unité avant de démarrer.',
-      removeSure: 'Retirer la carte de ce champ ?', reading: 'Lecture de la carte…', again: 'Redemander', viewonly: 'Lecture seule : un autre écran a la main',
+      removeSure: 'Retirer la carte de ce doseur dans ce champ ?', reading: 'Lecture de la carte…', again: 'Redemander', viewonly: 'Lecture seule : un autre écran a la main',
       where: { map: 'valeur de la carte', last: 'sans valeur ici : dernière dose', manual: 'sans valeur ici : dose manuelle', zero: 'sans valeur ici : zéro', default: 'pas encore entré dans la carte : dose par défaut de l’outil', gps: 'Pas de position GPS : aucune dose envoyée' },
       state: { 0: 'L’outil utilise sa propre dose', 1: 'En attente de l’outil…', 2: 'L’outil suit la carte', 3: 'L’outil a refusé la dose', 4: 'Liaison perdue : dose par défaut de l’outil', 5: 'Dose par défaut de l’outil', 6: 'L’outil garde sa propre dose', 7: 'L’outil n’a pas rendu la main sur la dose' },
       waiting: 'En attente du Task Controller…',
-      notice: { field: 'Arrêté : le champ a été fermé.', gone: 'Arrêté : l’outil n’est plus connecté.', other: 'RateController est ouvert : ferme-le, un seul programme peut envoyer la dose.', nomap: 'Importe d’abord une carte.', notool: 'Aucun outil n’accepte de dose.',
-        unit: 'Cette unité ne correspond pas à l’outil.', values: 'Cette colonne ne contient pas de dose utilisable.', save: 'La carte n’a pas pu être enregistrée dans le dossier du champ.', unreadable: 'La carte enregistrée avec ce champ est illisible : importe-la à nouveau.' },
+      notice: { field: 'Arrêté : le champ a été fermé.', gone: 'Arrêté : l’outil n’est plus connecté.', other: 'RateController est ouvert : ferme-le, un seul programme peut envoyer la dose.', nomap: 'Importe d’abord une carte.', notool: 'Ce doseur n’est pas connecté.', channels: 'Cinq doseurs au maximum en même temps.',
+        values: 'Cette colonne ne contient pas de dose utilisable.', save: 'La carte n’a pas pu être enregistrée dans le dossier du champ.', unreadable: 'La carte enregistrée avec ce champ est illisible : importe-la à nouveau.' },
       refuse: { format: 'Fichier non reconnu : .shp + .dbf + .prj, .zip ou GeoJSON.', dbf: 'Le fichier .dbf manque : choisis .shp, .dbf et .prj ensemble.', several: 'Plusieurs cartes dans ces fichiers : choisis-en une seule.', polygons: 'Cette carte ne contient pas de zones (polygones).',
         columns: 'Aucune colonne de chiffres dans cette carte.', empty: 'Cette carte est vide.', projection: 'Système de coordonnées non reconnu. Exporte la carte en WGS84.', coordinates: 'Les coordonnées ne correspondent pas au système indiqué.', damaged: 'Fichier abîmé ou incomplet.',
-        toolarge: 'Cette carte est trop grande.', far: 'Cette carte est à plus de 5 km du champ ouvert.', nofield: 'Ouvre d’abord un champ.', on: 'Arrête d’abord la modulation.', save: 'La carte n’a pas pu être enregistrée dans le dossier du champ.', link: 'Le fichier n’a pas pu être envoyé.' },
+        toolarge: 'Cette carte est trop grande.', far: 'Cette carte est à plus de 5 km du champ ouvert.', nofield: 'Ouvre d’abord un champ.', on: 'Arrête d’abord ce doseur.', notool: 'Ce doseur n’est plus connecté.', save: 'La carte n’a pas pu être enregistrée dans le dossier du champ.', link: 'Le fichier n’a pas pu être envoyé.' },
     },
   };
   // Low to high; colours that stay apart on day and night maps and under the green of the worked area.
@@ -46,9 +46,8 @@ const RateMap = (() => {
   const T = () => TEXT[String(I18n.language).startsWith('fr') ? 'fr' : 'en'];
   const fill = (t, v) => t.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? '');
   const num = v => v == null ? '–' : (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 100) / 100).toLocaleString(String(I18n.language).startsWith('fr') ? 'fr' : 'en');
-  const send = (cmd, arg) => transport.send('ratemap.' + cmd + (arg === undefined ? '' : '|' + arg));
-
-  let s = null, zones = null, zonesVersion = -1, classes = [];
+  // s: the host's state; chosen: the doser this screen shows (its key); d: that doser's part of s.
+  let s = null, d = null, chosen = '', zones = null, zonesOf = '', classes = [];
   let image = null, imageBox = null, imageFor = null;
   let message = '', built = '';
 
@@ -65,13 +64,12 @@ const RateMap = (() => {
   }
   const colorOf = v => v === null ? null : (classes.find(c => v <= c.max + 1e-9) || classes[classes.length - 1]).color;
 
-  async function load(version) {
-    zonesVersion = version;
-    try {
-      const got = await (await fetch('/ratemap.json?v=' + version)).json();
-      if (version !== zonesVersion) return;
-      zones = got.length ? got : null;
-    } catch (_) { zones = null; }
+  async function load(of) {
+    zonesOf = of;
+    let got = [];
+    if (d && d.map) try { got = await (await fetch('/ratemap/zones/' + encodeURIComponent(d.key))).json(); } catch (_) { /* drawn without */ }
+    if (of !== zonesOf) return; // another doser or map since
+    zones = got.length ? got : null;
     if (zones) classify(); else classes = [];
     paint();
     built = ''; render();
@@ -117,15 +115,17 @@ const RateMap = (() => {
     e.preventDefault(); e.stopPropagation();
     if (panel.classList.contains('open')) lnCloseAll(); else { message = ''; built = ''; lnOpen('ratemap', null, render); }
   });
+  const follows = x => x.ours && x.state === 2 && x.where !== 'gps';
   function renderButton() {
     btn.style.display = s && s.tool ? '' : 'none';
     if (!s || !s.tool) return;
     btn.title = T().title;
-    const chosen = s.elements.find(x => x.chosen), good = s.on && chosen && chosen.ours && chosen.state === 2 && s.where !== 'gps';
-    btn.style.background = !s.on ? '' : good ? '#1f8f3f' : '#b35c00';
-    btn.style.color = s.on ? '#fff' : '';
+    const on = s.dosers.filter(x => x.on);
+    btn.style.background = !on.length ? '' : on.every(follows) ? '#1f8f3f' : '#b35c00';
+    btn.style.color = on.length ? '#fff' : '';
     btn.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 12l5-2v8l-5 2z" fill="#d73027"/><path d="M10 4l5 2v7l-5-2z" fill="#fee08b"/><path d="M16 12l4-2v8l-4 2z" fill="#2166ac"/></svg><span class="rn-sub" style="color:inherit"></span>';
-    btn.lastChild.textContent = s.on && s.dose !== undefined ? num(s.dose) : 'TC';
+    // One doser on: its dose. Several: how many of the implement's.
+    btn.lastChild.textContent = on.length === 1 ? (on[0].dose === undefined ? '–' : num(on[0].dose)) : on.length ? on.length + '/' + s.dosers.length : 'TC';
   }
 
   // ---- The page ----
@@ -141,13 +141,14 @@ const RateMap = (() => {
   document.body.appendChild(picker);
   picker.addEventListener('change', () => { const files = [...picker.files]; picker.value = ''; if (files.length) importFiles(files); });
 
+  let importFor = ''; // the doser the files being picked are for
   async function importFiles(files) {
     message = T().reading; built = ''; render();
     let reply = 'link';
     try {
       const parts = [], u32 = n => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
       for (const f of files) { const name = new TextEncoder().encode(f.name); parts.push(u32(name.length), name, u32(f.size), f); }
-      const res = await fetch('/ratemap/import?' + new URLSearchParams({ client: myClientId || '' }), { method: 'POST', body: new Blob(parts) });
+      const res = await fetch('/ratemap/import?' + new URLSearchParams({ client: myClientId || '', key: importFor || chosen }), { method: 'POST', body: new Blob(parts) });
       reply = res.ok ? await res.text() : res.status === 403 ? 'viewonly' : res.status === 413 ? 'toolarge' : 'link';
     } catch (_) { /* the link: said below */ }
     message = reply === '' ? '' : reply === 'viewonly' ? T().viewonly : T().refuse[reply] || reply;
@@ -176,26 +177,32 @@ const RateMap = (() => {
     return i;
   }
 
+  const nameOf = x => x.name || x.tool || x.key;
   // The parts that change while driving are updated in place; the rest is rebuilt only when it differs,
   // and never under a box being typed in.
   function render() {
     if (!s || !panel.classList.contains('open')) return;
     const t = T(), typing = panel.contains(document.activeElement) && ['INPUT', 'SELECT'].includes(document.activeElement.tagName);
-    const { dose, actual, where, elements, ...rest } = s;
-    const key = JSON.stringify([rest, elements.map(e => [e.key, e.name, e.tool, e.chosen]), message, I18n.language, iHoldControl, classes.length]);
+    const { dose, actual, where, state, ours, applying, ...rest } = d || {};
+    const key = JSON.stringify([rest, s.other, s.field, s.dosers.map(x => [x.key, x.name, x.tool, x.on]), message, I18n.language, iHoldControl, zonesOf, classes.length]);
     if (key !== built && !typing) { built = key; build(t); }
     live(t);
   }
   function live(t) {
-    const d = document.getElementById('rm-dose'); if (!d) return;
-    const chosen = s.elements.find(e => e.chosen);
-    d.textContent = s.dose === undefined ? '–' : num(s.dose) + ' ' + s.unit;
-    document.getElementById('rm-where').textContent = t.where[s.where] || '';
-    document.getElementById('rm-actual').textContent = s.actual === undefined ? '' : t.actual + ' : ' + num(s.actual) + ' ' + s.unit;
+    for (const x of s.dosers) {
+      const tab = document.getElementById('rm-tab-' + x.key); if (!tab) continue;
+      tab.lastChild.textContent = x.map ? (x.dose === undefined ? '–' : num(x.dose) + ' ' + x.unit) : '';
+      tab.style.borderColor = x.on ? (follows(x) ? '#39c46a' : '#ffb347') : '';
+      tab.style.borderWidth = x.on ? '3px' : '';
+    }
+    const box = document.getElementById('rm-dose'); if (!box || !d) return;
+    box.textContent = d.dose === undefined ? '–' : num(d.dose) + ' ' + d.unit;
+    document.getElementById('rm-where').textContent = t.where[d.where] || '';
+    document.getElementById('rm-actual').textContent = d.actual === undefined ? '' : t.actual + ' : ' + num(d.actual) + ' ' + d.unit;
     const st = document.getElementById('rm-state');
-    st.textContent = !s.on ? '' : !chosen || !chosen.ours ? t.waiting : t.state[chosen.state] || '';
-    st.style.color = chosen && chosen.ours && chosen.state === 2 ? '#39c46a' : '#ffb347';
-    document.getElementById('rm-again').style.display = s.on && chosen && [3, 7].includes(chosen.state) ? '' : 'none';
+    st.textContent = !d.on ? '' : !d.ours ? (d.applying ? t.applying : t.waiting) : t.state[d.state] || '';
+    st.style.color = follows(d) ? '#39c46a' : '#ffb347';
+    document.getElementById('rm-again').style.display = d.on && [3, 7].includes(d.state) ? '' : 'none';
   }
   function build(t) {
     const scroll = panel.scrollTop;
@@ -205,26 +212,38 @@ const RateMap = (() => {
     head.append(el('span', 'ln-hdr-title', t.title), x); panel.appendChild(head);
     const say = (text, color) => { const m = el('div', 'as-dirpath', text); m.style.cssText = 'margin-top:6px;font-size:13px;word-break:normal;color:' + color; panel.appendChild(m); };
     if (s.other) say(t.notice.other, '#ff7a6b');
-    else if (s.notice) say(t.notice[s.notice] || s.notice, '#ff7a6b');
+    if (!d) return;
+
+    // One tab per doser, as the task controller lists them; any screen may look at any of them.
+    label(t.tool + (d.tool ? ' – ' + d.tool : ''));
+    const tabs = el('div'); tabs.style.cssText = 'display:grid;grid-template-columns:repeat(' + Math.min(3, s.dosers.length) + ',1fr);gap:6px;margin-top:4px'; panel.appendChild(tabs);
+    for (const q of s.dosers) {
+      const b = el('button', 'lang-btn' + (q === d ? ' active' : '')); b.id = 'rm-tab-' + q.key;
+      b.style.cssText = 'min-height:52px;height:auto;padding:4px 6px;min-width:0;overflow:hidden';
+      const small = el('div'); small.style.cssText = 'font-weight:500;opacity:0.85;margin-top:2px';
+      b.append(el('div', '', nameOf(q)), small);
+      b.addEventListener('click', e => { e.stopPropagation(); message = ''; choose(q.key); });
+      tabs.appendChild(b);
+    }
+    if (s.dosers.filter(q => q.on).length > 1) row(button(t.stopAll, () => transport.send('ratemap.allOff')));
+    if (d.notice && d.notice !== 'other') say(t.notice[d.notice] || d.notice, '#ff7a6b');
     if (message) say(message, message === t.reading ? 'var(--text-2)' : '#ff7a6b');
 
-    label(t.tool);
-    const names = s.elements.map(e => [e.key, [e.tool, e.name].filter(Boolean).join(' – ') || e.key]);
-    const chosen = s.elements.find(e => e.chosen);
-    row(select(names, chosen ? chosen.key : '', v => send('element', v), s.on));
-
+    // The doser these controls are for, whatever is shown by the time one is used.
+    const key = d.key;
+    const send = (cmd, arg) => transport.send('ratemap.' + cmd + '|' + key + (arg === undefined ? '' : '\t' + arg));
     label(t.map);
     if (!s.field) { say(t.openfield, 'var(--text-2)'); return; }
-    if (s.map) say(s.map.name + ' (' + fill(t.zones, { n: s.map.zones }) + ')', 'var(--text)');
+    if (d.map) say(d.map.name + ' (' + fill(t.zones, { n: d.map.zones }) + ')', 'var(--text)');
     else say(t.nomap, 'var(--text-2)');
-    const io = [button(t.import, () => picker.click(), false, s.on)];
-    if (s.map) { const b = button(t.remove, () => showConfirm(t.title, t.removeSure, () => send('remove')), false, s.on); b.style.flex = '0 0 100px'; io.push(b); }
+    const io = [button(t.import, () => { importFor = key; picker.click(); }, false, d.on)];
+    if (d.map) { const b = button(t.remove, () => showConfirm(t.title, t.removeSure, () => send('remove')), false, d.on); b.style.flex = '0 0 100px'; io.push(b); }
     row(...io);
-    if (!s.map) { say(t.hint, 'var(--text-dim)'); panel.scrollTop = scroll; return; }
+    if (!d.map) { say(t.hint, 'var(--text-dim)'); panel.scrollTop = scroll; return; }
 
     const a = el('div'), b = el('div'); a.style.flex = b.style.flex = '1'; a.style.minWidth = b.style.minWidth = '0';
-    a.append(el('div', 'cfg-label', t.column), select(s.map.columns.map((c, i) => [String(i), c]), String(s.map.column), v => send('column', v), s.on));
-    b.append(el('div', 'cfg-label', t.unit), select(s.units.map(u => [u, u]), s.unit, v => send('unit', v), s.on));
+    a.append(el('div', 'cfg-label', t.column), select(d.map.columns.map((c, i) => [String(i), c]), String(d.map.column), v => send('column', v), d.on));
+    b.append(el('div', 'cfg-label', t.unit), select(d.units.map(u => [u, u]), d.unit, v => send('unit', v), d.on));
     for (const q of [a, b]) q.lastChild.style.width = '100%';
     row(a, b).style.marginTop = '10px';
 
@@ -236,13 +255,14 @@ const RateMap = (() => {
     panel.appendChild(legend);
 
     label(t.percent);
-    const step = d => () => send('percent', Math.max(0, Math.min(200, s.percent + d)));
+    // Counted here too: the host's answer takes a moment, and quick taps must all count.
+    const step = by => () => { d.percent = Math.max(0, Math.min(200, d.percent + by)); send('percent', d.percent); document.getElementById('rm-percent').value = d.percent; };
     const pc = el('span', '', '%'); pc.style.color = 'var(--text)';
-    row(button('−5', step(-5)), button('−1', step(-1)), numberBox('rm-percent', s.percent, v => send('percent', v)), pc, button('+1', step(1)), button('+5', step(5)));
+    row(button('−5', step(-5)), button('−1', step(-1)), numberBox('rm-percent', d.percent, v => send('percent', v)), pc, button('+1', step(1)), button('+5', step(5)));
 
     label(t.none);
-    row(...['Last', 'Manual', 'Zero'].map(m => button(t[m], () => send('noValue', m), s.noValue === m)));
-    if (s.noValue === 'Manual') { const u = el('span', '', s.unit); u.style.color = 'var(--text)'; row(numberBox('rm-manual', s.manual, v => send('manual', v)), u); }
+    row(...['Last', 'Manual', 'Zero'].map(m => button(t[m], () => send('noValue', m), d.noValue === m)));
+    if (d.noValue === 'Manual') { const u = el('span', '', d.unit); u.style.color = 'var(--text)'; row(numberBox('rm-manual', d.manual, v => send('manual', v)), u); }
 
     const box = el('div'); box.style.cssText = 'margin-top:12px;padding:10px;border:1px solid var(--border);border-radius:8px;color:var(--text)';
     box.innerHTML = '<div class="cfg-label"></div><div id="rm-dose" style="font:700 26px system-ui,sans-serif"></div><div id="rm-where" style="font:500 13px system-ui,sans-serif"></div><div id="rm-actual" style="font:600 14px system-ui,sans-serif;margin-top:4px"></div><div id="rm-state" style="font:600 13px system-ui,sans-serif;margin-top:4px"></div>';
@@ -250,21 +270,25 @@ const RateMap = (() => {
     const again = button(t.again, () => send('ask')); again.id = 'rm-again'; again.style.marginTop = '6px'; box.appendChild(again);
     panel.appendChild(box);
 
-    const go = s.on ? button(t.stop, () => send('off'))
+    const go = d.on ? button(t.stop, () => send('off'))
       : button(t.start, () => {
-        const p = s.percent / 100;
-        showConfirm(t.confirm, fill(t.sure, { tool: chosen ? names.find(n => n[0] === chosen.key)[1] : '', min: num(s.map.min * p), max: num(s.map.max * p), unit: s.unit, p: s.percent,
-          none: s.noValue === 'Manual' ? num(s.manual) + ' ' + s.unit : t[s.noValue].toLowerCase() }), () => send('on'));
-      }, false, s.other || !chosen || s.map.min === undefined);
-    go.id = 'rm-go'; go.style.cssText += ';min-height:52px;font-size:15px;color:#fff;background:' + (s.on ? '#b3261e' : '#1f8f3f');
+        const p = d.percent / 100;
+        showConfirm(t.confirm, fill(t.sure, { tool: nameOf(d), min: num(d.map.min * p), max: num(d.map.max * p), unit: d.unit, p: d.percent,
+          none: d.noValue === 'Manual' ? num(d.manual) + ' ' + d.unit : t[d.noValue].toLowerCase() }), () => send('on'));
+      }, false, s.other || d.map.min === undefined);
+    go.id = 'rm-go'; go.style.cssText += ';min-height:52px;font-size:15px;color:#fff;background:' + (d.on ? '#b3261e' : '#1f8f3f');
     row(go).style.marginTop = '10px';
     panel.scrollTop = scroll;
   }
 
-  function state(next) {
-    s = next;
-    if (s.version !== zonesVersion) load(s.version);
+  function choose(key) { chosen = key; built = ''; show(); }
+  function show() {
+    d = s.dosers.find(x => x.key === chosen) || s.dosers[0] || null;
+    chosen = d ? d.key : '';
+    const of = d ? d.key + '/' + d.version : '';
+    if (of !== zonesOf) load(of);
     renderButton(); render();
   }
+  function state(next) { s = next; show(); }
   return { state, draw };
 })();

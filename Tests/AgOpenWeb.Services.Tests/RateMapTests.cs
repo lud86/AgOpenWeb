@@ -167,14 +167,22 @@ public class RateMapTests
             var o = At(X0, Y0);
             Fields.ActiveField.Returns(new Field { Name = "F", DirectoryPath = Dir, Origin = new Position { Latitude = o.Lat, Longitude = o.Lon } });
             Service = new RateMapService(Udp, Fields, () => Now, () => Other);
-            Service.Loading.Wait();
-            if (doses.Length > 0) Assert.That(Service.Import(Files(doses)), Is.Empty);
+            _doses = doses;
         }
 
         public void Dispose() { Service.Dispose(); Directory.Delete(Dir, true); }
 
+        private readonly string[] _doses;
+        public static string Key(int row, int ddi) => $"A0001234567890AB-{20 + row}-{ddi}";
+        private string _first = "";
+        /// <summary>A command for a doser: the first of the list, unless said.</summary>
+        public void Do(string cmd, string value = "", string? key = null) => Service.Command("ratemap." + cmd, (key ?? _first) + (value.Length > 0 ? "\t" + value : ""));
+        public JsonElement Doser(int i = 0) => State.GetProperty("dosers")[i];
+        public bool On(int i = 0) => Doser(i).GetProperty("on").GetBoolean();
+        public string Notice(int i = 0) => Doser(i).GetProperty("notice").GetString()!;
+
         public JsonElement State => JsonDocument.Parse(Service.StateJson()).RootElement;
-        public string Where => State.GetProperty("where").GetString()!;
+        public string Where => Doser().GetProperty("where").GetString()!;
 
         /// <summary>The TC's PGN 246: one row per element (DDI, resolved channel, state).</summary>
         public void Implements(params (int Ddi, int Mode, int Resolved, int State)[] rows)
@@ -190,6 +198,11 @@ public class RateMapTests
                 p[0] = 0x80; p[1] = 0x81; p[2] = 0x80; p[3] = 246; p[4] = (byte)b.Count; b.CopyTo(p, 5);
                 Udp.DataReceived += Raise.EventWith(new UdpDataReceivedEventArgs { Data = p, PGN = 246 });
             }
+            if (_first.Length > 0) return;
+            // The first list: the first doser gets the map.
+            _first = Key(0, rows[0].Ddi);
+            Service.Loading.Wait();
+            if (_doses.Length > 0) Assert.That(Service.Import(_first, Files(_doses)), Is.Empty);
         }
         private int _generation;
         private (int, int, int, int)[]? _last;
@@ -204,9 +217,9 @@ public class RateMapTests
             Service.Tick();
         }
 
-        public (int Ddi, int Value, int Channel)? Value()
+        public (int Ddi, int Value, int Channel)? Value(int? channel = null)
         {
-            var p = Sent.LastOrDefault(s => s[3] == 242);
+            var p = Sent.LastOrDefault(s => s[3] == 242 && (channel == null || s[11] == channel));
             return p == null ? null : (BitConverter.ToUInt16(p, 5), BitConverter.ToInt32(p, 7), p[11]);
         }
     }
@@ -230,8 +243,7 @@ public class RateMapTests
         using var r = new Rig("100");
         r.Step(50, 50);
         Assert.That(r.State.GetProperty("tool").GetBoolean(), Is.False);
-        r.Service.Command("ratemap.on", "");
-        Assert.That(r.State.GetProperty("on").GetBoolean(), Is.False);
+        Assert.That(r.State.GetProperty("dosers").GetArrayLength(), Is.Zero);
     }
 
     [Test]
@@ -239,7 +251,7 @@ public class RateMapTests
     {
         using var r = new Rig("100", "200", "");
         r.Implements((6, 0, 1, 2));
-        r.Service.Command("ratemap.on", "");
+        r.Do("on");
         r.Step(50, 50);
         Assert.That(r.Value(), Is.EqualTo((6, 10_000, 1)), "100 kg/ha = 10000 mg/m2");
         Assert.That(r.Sent.First(s => s[3] == 244)[6], Is.EqualTo(6), "channel 1 is a mass");
@@ -247,7 +259,7 @@ public class RateMapTests
         Assert.That(r.Value(), Is.EqualTo((6, 20_000, 1)), "a new zone at once");
         r.Step(150, 50, 100);
         Assert.That(r.Value(), Is.Null, "the same dose waits for its second");
-        r.Service.Command("ratemap.percent", "110");
+        r.Do("percent", "110");
         r.Step(150, 50, 100);
         Assert.That(r.Value(), Is.EqualTo((6, 22_000, 1)));
     }
@@ -260,8 +272,8 @@ public class RateMapTests
     {
         using var r = new Rig("100");
         r.Implements((ddi, 0, 1, 2));
-        r.Service.Command("ratemap.unit", unit);
-        r.Service.Command("ratemap.on", "");
+        r.Do("unit", unit);
+        r.Do("on");
         r.Step(50, 50);
         Assert.That(r.Value(), Is.EqualTo((ddi, raw, 1)));
     }
@@ -271,7 +283,7 @@ public class RateMapTests
     {
         using var r = new Rig("100", "", "50");
         r.Implements((6, 0, 1, 2));
-        r.Service.Command("ratemap.on", "");
+        r.Do("on");
         r.Step(150, 50);
         Assert.That((r.Where, r.Value()), Is.EqualTo(("default", ((int, int, int)?)(158, 2, 1))), "nothing to repeat yet: the implement's default");
         r.Step(50, 50);
@@ -279,12 +291,12 @@ public class RateMapTests
         Assert.That((r.Where, r.Value()), Is.EqualTo(("last", ((int, int, int)?)(6, 10_000, 1))), "a zone without a value");
         r.Step(50, 500);
         Assert.That((r.Where, r.Value()), Is.EqualTo(("last", ((int, int, int)?)(6, 10_000, 1))), "off the map");
-        r.Service.Command("ratemap.percent", "50");
-        r.Service.Command("ratemap.manual", "70");
-        r.Service.Command("ratemap.noValue", "Manual");
+        r.Do("percent", "50");
+        r.Do("manual", "70");
+        r.Do("noValue", "Manual");
         r.Step(150, 50);
         Assert.That((r.Where, r.Value()), Is.EqualTo(("manual", ((int, int, int)?)(6, 7_000, 1))), "as typed, without the percentage");
-        r.Service.Command("ratemap.noValue", "Zero");
+        r.Do("noValue", "Zero");
         r.Step(150, 50);
         Assert.That((r.Where, r.Value()), Is.EqualTo(("zero", ((int, int, int)?)(6, 0, 1))));
         r.Step(250, 50);
@@ -296,9 +308,9 @@ public class RateMapTests
     {
         using var r = new Rig("100");
         r.Implements((6, 0, 1, 2));
-        r.Service.Command("ratemap.on", "");
+        r.Do("on");
         r.Step(50, 50);
-        r.Service.Command("ratemap.off", "");
+        r.Do("off");
         r.Step(50, 50, 100);
         Assert.That(r.Value(), Is.EqualTo((158, 0, 1)));
         r.Step(50, 50, 6000);
@@ -312,7 +324,7 @@ public class RateMapTests
     {
         using var r = new Rig("100");
         r.Implements((6, 0, 1, 2));
-        r.Service.Command("ratemap.on", "");
+        r.Do("on");
         r.Step(50, 50);
         r.Now += 3500; r.Sent.Clear(); r.Service.Tick();
         Assert.That((r.Where, r.Value()), Is.EqualTo(("gps", ((int, int, int)?)null)));
@@ -323,17 +335,20 @@ public class RateMapTests
     {
         using var r = new Rig("100");
         r.Implements((6, 0, 1, 2));
-        r.Service.Command("ratemap.on", "");
+        r.Do("on");
         r.Step(50, 50);
         r.Step(50, 50, 10_000);
-        Assert.That(r.State.GetProperty("on").GetBoolean(), Is.True, "a task controller restarting");
+        Assert.That(r.On(), Is.True, "a task controller restarting");
         r.Step(50, 50, 6_000);
-        Assert.That((r.State.GetProperty("on").GetBoolean(), r.State.GetProperty("notice").GetString()), Is.EqualTo((false, "gone")));
-
         r.Implements((6, 0, 1, 2));
-        r.Service.Command("ratemap.on", "");
+        Assert.That((r.On(), r.Notice()), Is.EqualTo((false, "gone")));
+
+        r.Do("on");
+        Assert.That(r.On(), Is.True);
         r.Fields.ActiveFieldChanged += Raise.Event<EventHandler<Field?>>(r.Fields, null);
-        Assert.That(r.State.GetProperty("on").GetBoolean(), Is.False);
+        Assert.That(r.On(), Is.False);
+        r.Step(50, 50, 100);
+        Assert.That(r.Value(), Is.EqualTo((158, 0, 1)), "handed back though the field is closed");
     }
 
     [Test]
@@ -341,27 +356,69 @@ public class RateMapTests
     {
         using var r = new Rig("100");
         r.Implements((6, 0, 1, 2));
-        r.Service.Command("ratemap.on", "");
+        r.Do("on");
         r.Step(50, 50);
         r.Other = true;
         r.Step(50, 50, 5000);
         Assert.That(r.Sent, Is.Empty);
-        Assert.That(r.State.GetProperty("notice").GetString(), Is.EqualTo("other"));
+        Assert.That(r.Notice(), Is.EqualTo("other"));
     }
 
     [Test]
-    public void Of_two_bins_only_the_chosen_one_gets_the_dose()
+    public void Of_two_bins_only_the_one_turned_on_gets_the_dose()
     {
         using var r = new Rig("100");
         r.Implements((6, 0, 0, 0), (6, 1, 1, 2));
-        r.Service.Command("ratemap.on", "");
+        r.Do("on");
         r.Step(50, 50);
         Assert.That(r.Value(), Is.Null, "the other one is still on the channel");
-        var assigned = r.Sent.Where(s => s[3] == 247).Select(s => ((int)s[13], (int)s[17], (int)s[18])).ToList();
-        Assert.That(assigned, Is.EqualTo(new[] { (20, 1, 1), (21, 2, 0) }));
+        Assert.That(r.Sent.Where(s => s[3] == 247).Select(s => ((int)s[13], (int)s[17], (int)s[18])), Is.EqualTo(new[] { (20, 1, 1), (21, 2, 0) }));
         r.Implements((6, 1, 1, 1), (6, 2, 0, 0));
         r.Step(50, 50);
         Assert.That(r.Value(), Is.EqualTo((6, 10_000, 1)));
+    }
+
+    [Test]
+    public void Three_dosers_each_with_its_own_map()
+    {
+        using var r = new Rig("100", "200");                         // fertiliser, kg/ha
+        (int, int, int, int)[] off = { (6, 0, 0, 0), (11, 0, 0, 0), (6, 0, 0, 0) }, on = { (6, 1, 1, 2), (11, 0, 2, 2), (6, 1, 3, 2) };
+        r.Implements(off);
+        string seed = Rig.Key(1, 11), micro = Rig.Key(2, 6);
+        Assert.That(r.Service.Import(seed, Files("8", "9")), Is.Empty);
+        Assert.That(r.Service.Import(micro, Files("12", "")), Is.Empty);
+        r.Do("unit", "grains/m²", seed);
+        r.Do("percent", "50", micro);
+        r.Do("noValue", "Zero", micro);
+        r.Do("on"); r.Do("on", key: seed); r.Do("on", key: micro);
+        r.Step(50, 50);
+        Assert.That(r.Sent.Where(s => s[3] == 244).Select(s => (int)s[6]), Is.EqualTo(new[] { 6, 11, 6, 0, 0 }));
+        Assert.That(r.Sent.Where(s => s[3] == 247).Select(s => ((int)s[13], (int)s[17], (int)s[18])), Is.EqualTo(new[] { (20, 1, 1), (22, 1, 3) }),
+            "the two masses are told apart; the only count finds its channel");
+        r.Implements(on);
+        r.Step(50, 50);
+        Assert.That((r.Value(1), r.Value(2), r.Value(3)), Is.EqualTo(((6, 10_000, 1), (11, 8_000, 2), (6, 600, 3))));
+        r.Step(150, 50);
+        Assert.That((r.Value(1), r.Value(2), r.Value(3)), Is.EqualTo(((6, 20_000, 1), (11, 9_000, 2), (6, 0, 3))));
+
+        r.Do("off", key: seed);
+        r.Step(150, 50);
+        Assert.That((r.Value(1), r.Value(2), r.Value(3)), Is.EqualTo(((6, 20_000, 1), (158, 0, 2), (6, 0, 3))), "one off, the others go on");
+        r.Service.Command("ratemap.allOff", "");
+        Assert.That((r.On(0), r.On(1), r.On(2)), Is.EqualTo((false, false, false)));
+    }
+
+    [Test]
+    public void The_sixth_doser_waits()
+    {
+        using var r = new Rig("100");
+        r.Implements(Enumerable.Repeat((6, 0, 0, 0), 6).ToArray());
+        for (int i = 0; i < 6; i++)
+        {
+            if (i > 0) Assert.That(r.Service.Import(Rig.Key(i, 6), Files("100")), Is.Empty);
+            r.Do("on", key: Rig.Key(i, 6));
+        }
+        Assert.That((r.On(4), r.On(5), r.Notice(5)), Is.EqualTo((true, false, "channels")));
     }
 
     [Test]
@@ -369,12 +426,15 @@ public class RateMapTests
     {
         using var r = new Rig("100", "200");
         r.Implements((6, 0, 1, 2));
-        r.Service.Command("ratemap.percent", "90");
-        r.Service.Command("ratemap.noValue", "Zero");
-        r.Service.Command("ratemap.on", "");
-        using var again = new RateMapService(r.Udp, r.Fields, () => r.Now, () => false);
-        again.Loading.Wait();
-        var s = JsonDocument.Parse(again.StateJson()).RootElement;
+        r.Do("percent", "90");
+        r.Do("noValue", "Zero");
+        r.Do("on");
+        var field = r.Fields.ActiveField;
+        r.Fields.ActiveFieldChanged += Raise.Event<EventHandler<Field?>>(r.Fields, null);
+        Assert.That(r.Doser().TryGetProperty("map", out _), Is.False);
+        r.Fields.ActiveFieldChanged += Raise.Event<EventHandler<Field?>>(r.Fields, field);
+        r.Service.Loading.Wait();
+        var s = r.Doser();
         Assert.That((s.GetProperty("on").GetBoolean(), s.GetProperty("percent").GetDouble(), s.GetProperty("noValue").GetString(), s.GetProperty("map").GetProperty("zones").GetInt32()),
             Is.EqualTo((false, 90.0, "Zero", 2)));
     }
@@ -384,7 +444,7 @@ public class RateMapTests
     {
         using var r = new Rig();
         r.Fields.ActiveFieldChanged += Raise.Event<EventHandler<Field?>>(r.Fields, new Field { Name = "G", DirectoryPath = r.Dir, Origin = new Position { Latitude = 45, Longitude = 3 } });
-        r.Service.Loading.Wait();
-        Assert.That(r.Service.Import(Files("100")), Is.EqualTo("far"));
+        r.Implements((6, 0, 0, 0));
+        Assert.That(r.Service.Import(Rig.Key(0, 6), Files("100")), Is.EqualTo("far"));
     }
 }

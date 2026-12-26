@@ -15,12 +15,15 @@ L93 = Transformer.from_crs(2154, 4326, always_xy=True); X, Y = 540000, 6570000
 def at(e, n): return L93.transform(X + e, Y + n)
 ring = ' '.join('%.9f,%.9f,0' % at(e, n) for e, n in ((0, 0), (400, 0), (400, 200), (0, 200), (0, 0)))
 (imp/'Essai.kml').write_text(f'<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>Essai</name><Polygon><outerBoundaryIs><LinearRing><coordinates>{ring}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>')
-carte = work/'carte'
-with shapefile.Writer(str(carte)) as w:
-    w.field('ID', 'N', 5); w.field('DOSE', 'N', 10, 2)
-    for i, d in enumerate((80, 120.5, None)):
-        w.poly([[(X+100*i, Y), (X+100*i, Y+200), (X+100*i+100, Y+200), (X+100*i+100, Y), (X+100*i, Y)]]); w.record(i, d)
-carte.with_suffix('.prj').write_text(CRS.from_epsg(2154).to_wkt('WKT1_ESRI'))
+def faire(nom, doses):
+    c = work/nom
+    with shapefile.Writer(str(c)) as w:
+        w.field('ID', 'N', 5); w.field('DOSE', 'N', 10, 2)
+        for i, v in enumerate(doses):
+            w.poly([[(X+100*i, Y), (X+100*i, Y+200), (X+100*i+100, Y+200), (X+100*i+100, Y), (X+100*i, Y)]]); w.record(i, v)
+    c.with_suffix('.prj').write_text(CRS.from_epsg(2154).to_wkt('WKT1_ESRI'))
+    return c
+carte, semence, micro = faire('engrais', (80, 120.5, None)), faire('semence', (8, 9.5, 10)), faire('micro', (12, 15, 20))
 
 # Ce qui passe vraiment sur le bus : les consignes DDI 6 du TC (donnée de processus, commande « valeur »).
 bus = []
@@ -30,7 +33,7 @@ def ecoute():
         i, n, d = struct.unpack('<IB3x8s', s.recv(16)); i &= 0x1FFFFFFF
         if (i >> 16) & 0xFF == 0xCB and d[0] & 0xF in (3, 10):
             ddi, v = struct.unpack('<Hi', d[2:8])
-            if ddi in (6, 158): bus.append((time.time(), ddi, v))
+            if ddi in (6, 11, 158): bus.append((time.time(), ddi, v, d[0] >> 4 | d[1] << 4))
 threading.Thread(target=ecoute, daemon=True).start()
 def run(name, args, **env): return subprocess.Popen([str(a) for a in args], cwd=work, env={**os.environ, **env}, stdout=open(work/(name+'.log'), 'w'), stderr=subprocess.STDOUT)
 ps = [run('app', [app/'AgOpenWeb.Desktop', '--headless'], AGOPENWEB_DATA=str(data)),
@@ -39,7 +42,8 @@ def shot(page, name):
     page.screenshot(path=str(work/(name+'.jpg')), type='jpeg', quality=55)
     b = base64.b64encode((work/(name+'.jpg')).read_bytes()).decode()
     for i in range(0, len(b), 4000): print(f'IMG {name} {b[i:i+4000]}')
-def dernier(ddi): return next((v for t, d, v in reversed(bus) if d == ddi), None)
+eng = sem = mic = None  # éléments (numéros) des trois doseurs
+def dernier(ddi, el=None): return next((v for t, d, v, e in reversed(bus) if d == ddi and e == (el or eng)), None)
 def attendre(quoi, test, s=25):
     fin = time.time() + s
     while time.time() < fin:
@@ -58,32 +62,45 @@ try:
         page.wait_for_function('typeof iHoldControl !== "undefined" && iHoldControl === true && appInfo && config', timeout=60000)
         page.evaluate("() => { const d=RateMap.state; RateMap.state=x=>{window.__rm=JSON.stringify(x); d(x)}; }")
         send = lambda c: page.evaluate('c=>transport.send(c)', c)
-        st = lambda: json.loads(page.evaluate('window.__rm||"{}"'))
+        tout = lambda: json.loads(page.evaluate('window.__rm||"{}"'))
+        st = lambda i=0: (tout().get('dosers') or [{}]*3)[i]
+        def onglet(i): page.locator('[id="rm-tab-%s"]' % st(i)['key']).click(); page.wait_for_timeout(700)
+        def importer(c, ext=('.shp', '.dbf', '.prj')): page.set_input_files('#rm-file', [str(c.with_suffix(x)) for x in ext])
+        def demarrer(i):
+            page.locator('#rm-go').click(); page.wait_for_selector('#dlg-confirm.open'); print('confirmation :', page.locator('#dlgc-msg').inner_text())
+            page.locator('#dlg-confirm button').last.click(); page.wait_for_timeout(400)
+            if not page.locator('#ratemap.open').count(): page.locator('#rn-ratemap').click()
+            attendre('doseur %d : l’outil suit' % (i+1), lambda: st(i)['on'] and st(i)['ours'] and st(i)['state'] == 2)
         send('app.setLanguage|fr')
         def aller(e, n): lon, lat = at(e, n); send(f'sim.setCoords|{lat:.9f},{lon:.9f}')
         aller(50, 100); send('import.scan'); page.wait_for_timeout(1000); send('field.fromKml|Essai.kml\tEssai')
-        attendre('champ ouvert', lambda: st().get('field'))
+        attendre('champ ouvert', lambda: tout().get('field'))
         attendre('le TC est entendu', lambda: page.evaluate('!!(statusBar && statusBar.isobus)'), 40)
         assert not page.locator('#rn-ratemap').is_visible(), 'bouton visible sans outil'; print('OK   pas de bouton sans outil')
-        ps.append(run('outil', [tool, '--can_adapter=socketcan', '--can_channel=vcan0', '--preset=fronttank']))
+        ps.append(run('outil', [tool, '--can_adapter=socketcan', '--can_channel=vcan0', '--preset=seeder']))
         attendre('le bouton apparaît avec l’outil', lambda: page.locator('#rn-ratemap').is_visible(), 60)
         page.locator('#rn-ratemap').click(); page.wait_for_selector('#ratemap.open')
-        page.set_input_files('#rm-file', [str(carte.with_suffix(x)) for x in ('.shp',)])
+        attendre('les 3 doseurs du semoir sont listés', lambda: [d['name'] for d in tout()['dosers']] == ['Fertiliser', 'Seed', 'Micro fertiliser'])
+        eng, sem, mic = (int(st(i)['key'].split('-')[1]) for i in range(3)); aller(50, 100)
+        importer(carte, ('.shp',))
         attendre('refus sans .dbf', lambda: 'dbf' in page.locator('#ratemap').inner_text())
-        page.set_input_files('#rm-file', [str(carte.with_suffix(x)) for x in ('.shp', '.dbf', '.prj')])
-        attendre('carte importée', lambda: st().get('map', {}).get('zones') == 3)
+        importer(carte); attendre('carte engrais', lambda: st().get('map', {}).get('name') == 'engrais')
+        onglet(1); importer(semence); attendre('carte semence', lambda: st(1).get('map', {}).get('name') == 'semence')
+        onglet(2); importer(micro); attendre('carte micro', lambda: st(2).get('map', {}).get('name') == 'micro')
+        onglet(0)
         assert st()['map']['columns'][st()['map']['column']] == 'DOSE' and st()['unit'] == 'kg/ha'
         page.wait_for_timeout(1500); shot(page, 'page')
         assert not [b for b in bus if b[1] == 6], 'une dose est partie avant le démarrage'; print('OK   rien n’est envoyé avant le démarrage')
-        page.locator('#rm-go').click(); page.wait_for_selector('#dlg-confirm.open'); print('confirmation :', page.locator('#dlgc-msg').inner_text()); shot(page, 'confirmation')
-        page.locator('#dlg-confirm button').last.click()
+        demarrer(0)
         attendre('80 kg/ha sur le bus', lambda: dernier(6) == 8000)
-        attendre('l’outil suit', lambda: any(e['state'] == 2 for e in st()['elements']))
         attendre('dose appliquée relue', lambda: st().get('actual') == 80)
-        aller(150, 100); attendre('120,5 kg/ha sur le bus', lambda: dernier(6) == 12050)
-        if not page.locator('#ratemap.open').count(): page.locator('#rn-ratemap').click()
+        onglet(1); demarrer(1); onglet(2); demarrer(2)
+        attendre('semence 8 grains/m²', lambda: dernier(11, sem) == 8000); attendre('micro 12 kg/ha', lambda: dernier(6, mic) == 1200)
+        assert dernier(6) == 8000; print('OK   trois doses différentes en même temps')
+        onglet(0); aller(150, 100); attendre('semence 9,5 et micro 15', lambda: dernier(11, sem) == 9500 and dernier(6, mic) == 1500)
+        attendre('120,5 kg/ha sur le bus', lambda: dernier(6) == 12050)
         page.get_by_text('+5', exact=True).click(); page.get_by_text('+5', exact=True).click()
-        attendre('110 % : 132,55', lambda: dernier(6) == 13255); page.wait_for_timeout(600); shot(page, 'marche')
+        attendre('110 % : 132,55', lambda: dernier(6) == 13255); assert dernier(6, mic) == 1500; print('OK   le pourcentage ne touche que ce doseur'); page.wait_for_timeout(600); shot(page, 'marche')
         aller(250, 100); page.wait_for_timeout(1500); assert dernier(6) == 13255 and st()['where'] == 'last'; print('OK   zone sans valeur : dernière dose')
         page.get_by_text('Dose manuelle', exact=True).click(); page.wait_for_selector('#rm-manual')
         page.fill('#rm-manual', '60'); page.press('#rm-manual', 'Enter')
@@ -91,9 +108,13 @@ try:
         page.get_by_text('Zéro (0)', exact=True).click(); attendre('zéro', lambda: dernier(6) == 0)
         aller(350, 100); page.wait_for_timeout(1500); assert st()['where'] == 'zero'; print('OK   hors de la carte : zéro')
         aller(50, 100); attendre('retour dans la carte : 88', lambda: dernier(6) == 8800)
-        page.locator('#rm-go').click(); attendre('arrêté', lambda: not st()['on'])
-        page.wait_for_timeout(2500); n = len([b for b in bus if b[1] == 6]); page.wait_for_timeout(3000)
-        assert len([b for b in bus if b[1] == 6]) == n, 'la dose continue après l’arrêt'; print('OK   plus de dose après l’arrêt')
+        doses = lambda *el: len([b for b in bus if b[1] in (6, 11) and b[3] in el])
+        page.locator('#rm-go').click(); attendre('engrais arrêté', lambda: not st()['on'])
+        page.wait_for_timeout(2500); n, m = doses(eng), doses(sem); page.wait_for_timeout(3000)
+        assert doses(eng) == n and doses(sem) > m, 'arrêt d’un seul doseur'; print('OK   engrais arrêté, les autres continuent')
+        page.get_by_text('Tout arrêter', exact=True).click(); attendre('tout arrêté', lambda: not any(d['on'] for d in tout()['dosers']))
+        page.wait_for_timeout(2500); n = doses(eng, sem, mic); page.wait_for_timeout(3000)
+        assert doses(eng, sem, mic) == n, 'une dose continue après l’arrêt'; print('OK   plus aucune dose')
         page.keyboard.press('Escape'); page.evaluate('lnCloseAll()'); page.wait_for_timeout(500); shot(page, 'carte')
         ps[-1].terminate(); attendre('outil débranché : plus de bouton', lambda: not page.locator('#rn-ratemap').is_visible(), 40)
     print('ESSAI MODULATION RÉUSSI')

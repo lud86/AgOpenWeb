@@ -35,36 +35,65 @@ public sealed record RateUnit(string Id, int Ddi, double Steps)
 }
 
 /// <summary>
-/// Variable rate from a prescription map (lud86 fork): finds the dose under the implement and sends it to
-/// AOG-TaskController, which puts it on the ISOBUS. The TC reads no map itself; its docs/PROTOCOL.md calls the
+/// Variable rate from prescription maps (lud86 fork): finds the doses under the implement and sends them to
+/// AOG-TaskController, which puts them on the ISOBUS. The TC reads no map itself; its docs/PROTOCOL.md calls the
 /// sender of these messages "RateController" (source 0x70), and one sender at a time may use them.
 /// <para>
-/// What goes out (to the TC's own address, from the module socket, so its answers come back there): PGN 244, the
-/// five rate channels, every 2 s, so the TC lists the implements' rate elements (PGN 246) and the page knows one is
-/// there; while the operator has it on, PGN 242 with the setpoint on channel 1, on change and every second; PGN 247
-/// when the element chosen is not on channel 1. Nothing touches an implement before the operator turns it on, and
-/// it never turns itself on: not at start, not with a field.
+/// A doser is one rate element of an implement (a bin, a tank, a boom), as the TC lists them. Each has a map of its
+/// own in each field, with its column, unit, percentage and dose where the map has no value, and is turned on and
+/// off by itself. The TC has five rate channels, so five dosers at most are on at once, each on a channel of its own.
 /// </para>
 /// <para>
-/// Off: DDI 158 = 0 for 5 s, which hands the implement back its own rate. No position for 3 s: nothing is sent,
-/// and the TC puts the implement on its default rate, with its alarm. The field closed, or the implement gone for
-/// 15 s: off.
+/// What goes out (to the TC's own address, from the module socket, so its answers come back there): PGN 244, the
+/// five channels, every 2 s, so the TC lists the implements' dosers (PGN 246) and the page knows them; for each doser
+/// that is on, PGN 242 with its setpoint, on change and every second; PGN 247 when a doser is not on its channel.
+/// Nothing touches an implement before the operator turns a doser on, and none turns itself on: not at start, not
+/// with a field.
+/// </para>
+/// <para>
+/// Off: DDI 158 = 0 for 5 s, which hands the doser back its own rate. No position for 3 s: nothing is sent, and the
+/// TC puts the implement on its default rate, with its alarm. The field closed, or the implement gone for 15 s: off.
 /// </para>
 /// Threads: everything under <see cref="_lock"/>. The GPS cycle's worker gives the position, the UDP thread the
-/// TC's answers, the host loop the commands, a 100 ms timer sends.
+/// TC's answers, the host loop the commands, a 100 ms timer sends; maps are read from disk on the pool.
 /// </summary>
 public sealed class RateMapService : IDisposable
 {
     public const byte Source = 0x70;
+    public const int Channels = 5;
     private const byte TcSource = 0x80, PgnProcessData = 242, PgnChannelInfo = 244, PgnActuals = 245, PgnImplements = 246, PgnAssign = 247;
     private const int RxStateDdi = 158, HandBack = 0, AskAgain = 1, OffMap = 2;
     private const int InfoMs = 2000, ResendMs = 1000, FixMs = 3000, ReleaseMs = 5000, GoneMs = 15000, ListMs = 6000, AssignMs = 2000;
-    private const string MapFile = "ratemap.json", SettingsFile = "ratemap-settings.json";
+    private const long Never = long.MinValue / 2;
+    /// <summary>In the field's folder: for each doser &lt;key&gt;.json, its map, and &lt;key&gt;.settings.json.</summary>
+    private const string Folder = "ratemaps";
 
-    private sealed record Element(ulong Name, int Number, int Ddi, int Mode, int Channel, int Resolved, int State, int Flags, int No, string Label, string Implement)
+    /// <summary>A row of the TC's list.</summary>
+    private sealed record Element(ulong Name, int Number, int Ddi, int Mode, int Channel, int Resolved, int State, int Flags, string Label, string Implement)
     {
-        public string Key => string.Create(CultureInfo.InvariantCulture, $"{Name:X16}:{Number}:{Ddi}");
+        public string Key => string.Create(CultureInfo.InvariantCulture, $"{Name:X16}-{Number}-{Ddi}");
+        public bool Applying => (Flags & 1) != 0;
     }
+
+    private sealed class Doser
+    {
+        public required string Key;
+        public required int Ddi;
+        public Element? Now;                 // null while the TC doesn't list it
+        public PlacedRateMap? Map;
+        public int Version, Load, Column;
+        public required RateUnit Unit;
+        public double Percent = 100, Manual;
+        public NoValueDose NoValue = NoValueDose.Last;
+        public string Notice = "", Where = "";
+        public bool On, Ask;
+        public int Channel;                  // 1-5 while on
+        public long SeenAt = Never, SentAt = Never, AssignAt = Never, ActualAt = Never, SentValue = -1;
+        public double? LastMapValue, Target, Actual;
+    }
+
+    /// <summary>What a TC channel is used for: a doser that is on, or one being handed back.</summary>
+    private sealed class Channel { public string Key = ""; public int Ddi; public long ReleaseUntil = Never, SentAt = Never; }
 
     private readonly object _lock = new();
     private readonly IUdpCommunicationService _udp;
@@ -73,35 +102,21 @@ public sealed class RateMapService : IDisposable
     private readonly Func<bool> _otherSender;
     private Timer? _timer;
 
-    // The field and its map.
     private string? _fieldDir;
     private (double Lat, double Lon) _origin;
-    private PlacedRateMap? _map;
-    private int _version, _load, _column;
-    private RateUnit _unit = RateUnit.All[0];
-    private double _percent = 100, _manual;
-    private NoValueDose _noValue = NoValueDose.Last;
+    private readonly Dictionary<string, Doser> _dosers = new(); // of the open field, by key
+    private int _nextVersion;                                   // never the same for two maps, whatever the doser
 
-    // The implement, from the TC.
     private readonly Dictionary<int, Element> _rows = new();
     private List<Element> _elements = new();
     private int _generation = -1;
-    private long _listAt = long.MinValue / 2, _seenAt = long.MinValue / 2;
-    private string _chosen = "";
-    private double? _actual;
-    private long _actualAt = long.MinValue / 2;
+    private long _listAt = Never;
 
-    // Sending.
-    private bool _on, _ask, _other;
-    private long _releaseUntil = long.MinValue / 2, _infoAt = long.MinValue / 2, _sentAt = long.MinValue / 2, _assignAt = long.MinValue / 2, _otherAt = long.MinValue / 2;
-    private int _infoDdi = -1, _releaseDdi;
-    private long _sentValue = -1;
+    private readonly Channel[] _channels = Enumerable.Range(0, Channels).Select(_ => new Channel()).ToArray();
+    private readonly int[] _infoDdi = { -1, -1, -1, -1, -1 };
+    private long _infoAt = Never, _otherAt = Never, _fixAt = Never;
+    private bool _other;
     private double _e, _n;
-    private long _fixAt = long.MinValue / 2;
-    private double? _lastMapValue;
-    private string _where = "";
-    private double? _target;
-    private string _notice = "";
 
     /// <param name="now">Milliseconds, for tests.</param>
     /// <param name="otherSender">Whether RateController runs on this computer, for tests.</param>
@@ -124,8 +139,8 @@ public sealed class RateMapService : IDisposable
         _fields.ActiveFieldChanged -= OnField;
         lock (_lock)
         {
-            if (_on) Send(Setpoint(RxStateDdi, HandBack)); // the implement's own rate, not the TC's 3 s alarm
-            _on = false;
+            // The implement's own rate, not the TC's 3 s alarm.
+            foreach (var d in _dosers.Values.Where(d => d.On)) { Send(Value(RxStateDdi, HandBack, d.Channel)); d.On = false; }
         }
     }
 
@@ -142,95 +157,116 @@ public sealed class RateMapService : IDisposable
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
-    // ---- The field ----
+    // ---- The field, its dosers and their maps ----
 
     private void OnField(object? sender, Field? field)
     {
-        int load;
         lock (_lock)
         {
             var dir = field is { DirectoryPath.Length: > 0 } ? field.DirectoryPath : null;
-            if (dir == _fieldDir && field != null && _origin == (field.Origin.Latitude, field.Origin.Longitude)) return;
-            TurnOff(_on ? "field" : "");
+            var origin = field != null ? (field.Origin.Latitude, field.Origin.Longitude) : default;
+            if (dir == _fieldDir && origin == _origin) return;
+            foreach (var d in _dosers.Values) { TurnOff(d, ""); d.Load++; }
+            _dosers.Clear();
             _fieldDir = dir;
-            _origin = field != null ? (field.Origin.Latitude, field.Origin.Longitude) : default;
-            SetMap(null);
-            load = ++_load;
-            if (dir == null) return;
+            _origin = origin;
+            MeetDosers();
         }
-        // Off the host loop: a big map takes a moment to read.
-        var folder = field!.DirectoryPath;
-        var origin = (field.Origin.Latitude, field.Origin.Longitude);
-        Loading = Task.Run(() =>
+    }
+
+    // The dosers the TC lists, each made once a field and given its map from the field's folder.
+    private void MeetDosers()
+    {
+        foreach (var d in _dosers.Values) d.Now = null;
+        foreach (var e in _elements)
+        {
+            if (!_dosers.TryGetValue(e.Key, out var d))
+            {
+                d = new Doser { Key = e.Key, Ddi = e.Ddi, Unit = RateUnit.All.First(u => u.Ddi == e.Ddi) };
+                _dosers[e.Key] = d;
+                if (_fieldDir != null) LoadMap(d, _fieldDir, _origin);
+            }
+            d.Now = e;
+            d.SeenAt = _now();
+        }
+    }
+
+    private void LoadMap(Doser d, string dir, (double Lat, double Lon) origin)
+    {
+        int load = ++d.Load;
+        var path = Path.Combine(dir, Folder, d.Key + ".json");
+        // Off the caller's thread: a big map takes a moment to read.
+        var read = Task.Run(() =>
         {
             try
             {
-                var path = Path.Combine(folder, MapFile);
                 if (!File.Exists(path)) return;
                 PlacedRateMap placed;
-                using (var f = File.OpenRead(path)) placed = RateMapData.Read(f).Place(origin.Latitude, origin.Longitude);
+                using (var f = File.OpenRead(path)) placed = RateMapData.Read(f).Place(origin.Lat, origin.Lon);
                 lock (_lock)
                 {
-                    if (load != _load) return; // another field since
-                    SetMap(placed);
-                    ReadSettings(folder);
+                    if (load != d.Load) return; // another field, or another map, since
+                    SetMap(d, placed);
+                    ReadSettings(d, Path.ChangeExtension(path, ".settings.json"));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException
                 or InvalidOperationException or InvalidDataException or RateMapException)
             {
-                lock (_lock) if (load == _load) _notice = "unreadable";
+                lock (_lock) if (load == d.Load) d.Notice = "unreadable";
             }
         });
+        Loading = Task.WhenAll(Loading, read);
     }
 
-    /// <summary>The field's map being read (tests wait on it).</summary>
+    /// <summary>The maps being read (tests wait on it).</summary>
     internal Task Loading { get; private set; } = Task.CompletedTask;
 
-    private void SetMap(PlacedRateMap? map)
+    private void SetMap(Doser d, PlacedRateMap? map)
     {
-        _map = map; _version++;
-        _column = map?.Data.GuessColumn() ?? 0;
-        _percent = 100; _manual = 0; _noValue = NoValueDose.Last;
-        _lastMapValue = null; _target = null; _where = "";
-        if (Selected() is { } e && _unit.Ddi != e.Ddi) _unit = RateUnit.All.First(u => u.Ddi == e.Ddi);
+        d.Map = map;
+        d.Version = ++_nextVersion;
+        d.Column = map?.Data.GuessColumn() ?? 0;
+        d.Percent = 100; d.Manual = 0; d.NoValue = NoValueDose.Last;
+        d.LastMapValue = null; d.Target = null; d.Where = "";
     }
 
-    private void ReadSettings(string folder)
+    private static void ReadSettings(Doser d, string path)
     {
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, SettingsFile)));
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
             var o = doc.RootElement;
-            int column = _map!.Data.Columns.ToList().IndexOf(o.GetProperty("column").GetString() ?? "");
-            if (column >= 0) _column = column;
-            if (RateUnit.Find(o.GetProperty("unit").GetString() ?? "") is { } u) _unit = u;
+            int column = d.Map!.Data.Columns.ToList().IndexOf(o.GetProperty("column").GetString() ?? "");
+            if (column >= 0) d.Column = column;
+            if (RateUnit.Find(o.GetProperty("unit").GetString() ?? "") is { } u && u.Ddi == d.Ddi) d.Unit = u;
             double percent = o.GetProperty("percent").GetDouble(), manual = o.GetProperty("manual").GetDouble();
-            if (percent is >= 0 and <= 200) _percent = percent;
-            if (manual >= 0 && double.IsFinite(manual)) _manual = manual;
-            if (Enum.TryParse<NoValueDose>(o.GetProperty("noValue").GetString(), out var nv) && Enum.IsDefined(nv)) _noValue = nv;
+            if (percent is >= 0 and <= 200) d.Percent = percent;
+            if (manual >= 0 && Fits(d, manual)) d.Manual = manual;
+            if (Enum.TryParse<NoValueDose>(o.GetProperty("noValue").GetString(), out var nv) && Enum.IsDefined(nv)) d.NoValue = nv;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { }
     }
 
-    private void SaveSettings()
+    private void SaveSettings(Doser d)
     {
-        if (_fieldDir == null || _map == null) return;
-        WriteFile(Path.Combine(_fieldDir, SettingsFile), s =>
+        if (_fieldDir == null || d.Map == null) return;
+        WriteFile(Path.Combine(_fieldDir, Folder, d.Key + ".settings.json"), s =>
         {
             using var w = new Utf8JsonWriter(s);
             w.WriteStartObject();
-            w.WriteString("column", _map.Data.Columns[_column]);
-            w.WriteString("unit", _unit.Id);
-            w.WriteNumber("percent", _percent);
-            w.WriteNumber("manual", _manual);
-            w.WriteString("noValue", _noValue.ToString());
+            w.WriteString("column", d.Map.Data.Columns[d.Column]);
+            w.WriteString("unit", d.Unit.Id);
+            w.WriteNumber("percent", d.Percent);
+            w.WriteNumber("manual", d.Manual);
+            w.WriteString("noValue", d.NoValue.ToString());
             w.WriteEndObject();
         });
     }
 
     private static void WriteFile(string path, Action<Stream> write)
     {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var scratch = path + ".tmp";
         using (var f = File.Create(scratch)) { write(f); f.Flush(true); }
         File.Move(scratch, path, true);
@@ -238,15 +274,16 @@ public sealed class RateMapService : IDisposable
 
     // ---- The page ----
 
-    /// <summary>Take a map in for the open field. Returns "" or the refusal's code.</summary>
-    public string Import(IReadOnlyList<(string Name, byte[] Bytes)> files)
+    /// <summary>Take a map in for one doser in the open field. Returns "" or the refusal's code.</summary>
+    public string Import(string key, IReadOnlyList<(string Name, byte[] Bytes)> files)
     {
-        string? dir; (double Lat, double Lon) origin; int load;
+        Doser? d; string dir; (double Lat, double Lon) origin; int load;
         lock (_lock)
         {
-            if (_on) return "on";
+            if (!_dosers.TryGetValue(key, out d)) return "notool";
+            if (d.On) return "on";
             if (_fieldDir == null) return "nofield";
-            dir = _fieldDir; origin = _origin; load = _load;
+            dir = _fieldDir; origin = _origin; load = d.Load;
         }
         try
         {
@@ -254,13 +291,13 @@ public sealed class RateMapService : IDisposable
             if (placed.DistanceFromOrigin() > 5000) return "far";
             lock (_lock)
             {
-                if (_on) return "on";
-                if (load != _load) return "nofield"; // closed meanwhile
-                WriteFile(Path.Combine(dir, MapFile), placed.Data.Write);
-                _load++;
-                SetMap(placed);
-                _notice = "";
-                SaveSettings();
+                if (d.On) return "on";
+                if (load != d.Load) return "nofield"; // closed meanwhile
+                WriteFile(Path.Combine(dir, Folder, d.Key + ".json"), placed.Data.Write);
+                d.Load++;
+                SetMap(d, placed);
+                d.Notice = "";
+                SaveSettings(d);
             }
             return "";
         }
@@ -268,63 +305,74 @@ public sealed class RateMapService : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "save"; }
     }
 
-    /// <summary>A command from the screen in control. Unknown ones and bad values are ignored.</summary>
+    /// <summary>A command from the screen in control: arg is the doser's key, then a tab and the value where
+    /// there is one. Unknown ones and bad values are ignored.</summary>
     public void Command(string cmd, string arg)
     {
         lock (_lock)
         {
-            bool number = double.TryParse(arg.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v);
+            if (cmd == "ratemap.allOff") { foreach (var x in _dosers.Values) TurnOff(x, ""); return; }
+            int tab = arg.IndexOf('\t');
+            var value = tab < 0 ? "" : arg[(tab + 1)..];
+            if (!_dosers.TryGetValue(tab < 0 ? arg : arg[..tab], out var d)) return;
+            bool number = double.TryParse(value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v);
             switch (cmd)
             {
-                case "ratemap.on": TurnOn(); return;
-                case "ratemap.off": TurnOff(""); return;
-                case "ratemap.ask": if (_on) _ask = true; return;
-                case "ratemap.percent" when number && v is >= 0 and <= 200: _percent = v; break;
-                case "ratemap.manual" when number && v >= 0 && Fits(v): _manual = v; break;
-                case "ratemap.noValue" when Enum.TryParse<NoValueDose>(arg, out var nv) && Enum.IsDefined(nv): _noValue = nv; break;
+                case "ratemap.on": TurnOn(d); return;
+                case "ratemap.off": TurnOff(d, ""); return;
+                case "ratemap.ask": if (d.On) d.Ask = true; return;
+                case "ratemap.percent" when number && v is >= 0 and <= 200: d.Percent = v; break;
+                case "ratemap.manual" when number && v >= 0 && Fits(d, v): d.Manual = v; break;
+                case "ratemap.noValue" when Enum.TryParse<NoValueDose>(value, out var nv) && Enum.IsDefined(nv): d.NoValue = nv; break;
                 // What the numbers mean changes only while nothing is sent.
-                case "ratemap.column" when !_on && number && _map != null && v >= 0 && v < _map.Data.Columns.Count:
-                    _column = (int)v; _version++; _lastMapValue = null; break;
-                case "ratemap.unit" when !_on && RateUnit.Find(arg) is { } u && (Selected() is not { } s || s.Ddi == u.Ddi): _unit = u; break;
-                case "ratemap.element" when !_on && _elements.Find(e => e.Key == arg) is { } chosen:
-                    _chosen = chosen.Key;
-                    if (_unit.Ddi != chosen.Ddi) _unit = RateUnit.All.First(x => x.Ddi == chosen.Ddi);
-                    break;
-                case "ratemap.remove" when !_on && _fieldDir != null:
-                    try { File.Delete(Path.Combine(_fieldDir, MapFile)); File.Delete(Path.Combine(_fieldDir, SettingsFile)); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _notice = "save"; return; }
-                    _load++; SetMap(null); return;
+                case "ratemap.column" when !d.On && number && d.Map != null && v >= 0 && v < d.Map.Data.Columns.Count:
+                    d.Column = (int)v; d.Version = ++_nextVersion; d.LastMapValue = null; break;
+                case "ratemap.unit" when !d.On && RateUnit.Find(value) is { } u && u.Ddi == d.Ddi: d.Unit = u; break;
+                case "ratemap.remove" when !d.On && _fieldDir != null:
+                    try
+                    {
+                        File.Delete(Path.Combine(_fieldDir, Folder, d.Key + ".json"));
+                        File.Delete(Path.Combine(_fieldDir, Folder, d.Key + ".settings.json"));
+                    }
+                    catch (DirectoryNotFoundException) { }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { d.Notice = "save"; return; }
+                    d.Load++; SetMap(d, null); d.Notice = "";
+                    return;
                 default: return;
             }
-            try { SaveSettings(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _notice = "save"; }
+            try { SaveSettings(d); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { d.Notice = "save"; }
         }
     }
 
-    private bool Fits(double dose) => dose * _unit.Steps <= int.MaxValue;
+    private static bool Fits(Doser d, double dose) => dose * d.Unit.Steps <= int.MaxValue;
 
-    private Element? Selected() => _elements.Find(e => e.Key == _chosen) ?? (_elements.Count > 0 ? _elements[0] : null);
-
-    private void TurnOn()
+    private void TurnOn(Doser d)
     {
-        if (_on) return;
-        if (_other) { _notice = "other"; return; }
-        if (_map == null || Selected() is not { } e) { _notice = _map == null ? "nomap" : "notool"; return; }
-        if (e.Ddi != _unit.Ddi) { _notice = "unit"; return; }
-        if (_map.Data.Range(_column) is not { } range || !Fits(range.Max * 2)) { _notice = "values"; return; }
-        _chosen = e.Key; _seenAt = _now(); // seen now: the count to "gone" starts here
-        _on = true; _notice = ""; _ask = false;
-        _sentValue = -1;
-        _sentAt = _infoAt = _assignAt = long.MinValue / 2;
+        if (d.On || _other) return;
+        d.Notice = d.Map == null || _fieldDir == null ? "nomap" : d.Now == null ? "notool"
+            : d.Map.Data.Range(d.Column) is not { } range || !Fits(d, range.Max * 2) ? "values" : "";
+        if (d.Notice.Length > 0) return;
+        // The channel it had, if it is still its own; else a free one; else one being handed back is not taken.
+        long now = _now();
+        int channel = Array.FindIndex(_channels, c => c.Key == d.Key);
+        if (channel < 0) channel = Array.FindIndex(_channels, c => c.Key.Length == 0);
+        if (channel < 0) { d.Notice = "channels"; return; }
+        _channels[channel].Key = d.Key; _channels[channel].Ddi = d.Ddi; _channels[channel].ReleaseUntil = Never;
+        d.Channel = channel + 1;
+        d.On = true; d.Ask = false; d.SentValue = -1; d.Actual = null;
+        d.SeenAt = now; // the count to "gone" starts here
+        d.SentAt = d.AssignAt = Never;
+        _infoAt = Never;
     }
 
-    private void TurnOff(string notice)
+    private void TurnOff(Doser d, string notice)
     {
-        if (!_on) return;
-        _on = false; _notice = notice;
-        _releaseUntil = _now() + ReleaseMs; _releaseDdi = _unit.Ddi;
-        _sentAt = long.MinValue / 2;
-        _target = null; _where = "";
+        if (!d.On) return;
+        d.On = false; d.Notice = notice; d.Actual = null;
+        var c = _channels[d.Channel - 1];
+        c.ReleaseUntil = _now() + ReleaseMs; c.SentAt = Never;
+        d.Channel = 0;
     }
 
     // ---- Position and dose ----
@@ -336,22 +384,22 @@ public sealed class RateMapService : IDisposable
         lock (_lock) { _e = easting; _n = northing; _fixAt = _now(); }
     }
 
-    // The dose here, in the operator's unit; null with where = "default": the implement's own default rate
+    // The dose here, in the operator's unit; null with Where = "default": the implement's own default rate
     // (the last dose asked for, and the map not entered yet).
-    private void FindDose()
+    private void FindDose(Doser d)
     {
-        int zone = _map!.ZoneAt(_e, _n);
-        if (zone >= 0 && _map.Data.Zones[zone].Values[_column] is { } v)
+        int zone = d.Map!.ZoneAt(_e, _n);
+        if (zone >= 0 && d.Map.Data.Zones[zone].Values[d.Column] is { } v)
         {
-            _lastMapValue = v;
-            (_where, _target) = ("map", v * _percent / 100);
+            d.LastMapValue = v;
+            (d.Where, d.Target) = ("map", v * d.Percent / 100);
             return;
         }
-        (_where, _target) = _noValue switch
+        (d.Where, d.Target) = d.NoValue switch
         {
             NoValueDose.Zero => ("zero", 0.0),
-            NoValueDose.Manual => ("manual", _manual), // as typed: the percentage is the map's
-            _ => _lastMapValue is { } last ? ("last", last * _percent / 100) : ("default", (double?)null),
+            NoValueDose.Manual => ("manual", d.Manual), // as typed: the percentage is the map's
+            _ => d.LastMapValue is { } last ? ("last", last * d.Percent / 100) : ("default", (double?)null),
         };
     }
 
@@ -367,47 +415,59 @@ public sealed class RateMapService : IDisposable
             {
                 _otherAt = now;
                 _other = _otherSender();
-                if (_other && _on) TurnOff("other");
+                if (_other) foreach (var d in _dosers.Values) TurnOff(d, "other");
             }
-            if (now - _listAt > ListMs && _elements.Count > 0) { _elements = new(); _rows.Clear(); _generation = -1; }
-            if (_on && Selected()?.Key != _chosen && now - _seenAt > GoneMs) TurnOff("gone");
-            if (_map != null && now - _fixAt < FixMs) FindDose(); else { _target = null; _where = _map != null ? "gps" : ""; }
+            if (now - _listAt > ListMs && _elements.Count > 0) { _elements = new(); _rows.Clear(); _generation = -1; MeetDosers(); }
+            bool fix = now - _fixAt < FixMs;
+            foreach (var d in _dosers.Values)
+            {
+                if (d.On && now - d.SeenAt > GoneMs) TurnOff(d, "gone");
+                if (d.Map != null && fix) FindDose(d); else { d.Target = null; d.Where = d.Map != null ? "gps" : ""; }
+            }
             if (_other || !_udp.IsTaskControllerHeard) return;
 
-            bool releasing = !_on && now < _releaseUntil;
-            int ddi = _on ? _unit.Ddi : releasing ? _releaseDdi : 0;
-            if (ddi != _infoDdi || now - _infoAt >= InfoMs)
-            {
-                _infoDdi = ddi; _infoAt = now;
-                for (byte channel = 1; channel <= 5; channel++) Send(ChannelInfo(channel, channel == 1 ? ddi : 0));
-            }
-            if (releasing)
-            {
-                if (now - _sentAt >= ResendMs) { _sentAt = now; Send(Setpoint(RxStateDdi, HandBack)); }
-                return;
-            }
-            if (!_on) return;
+            // A channel is let go once its doser has been handed back.
+            foreach (var c in _channels)
+                if (c.Key.Length > 0 && c.ReleaseUntil != Never && now >= c.ReleaseUntil) { c.Key = ""; c.Ddi = 0; c.ReleaseUntil = Never; }
 
-            var chosen = _elements.Find(e => e.Key == _chosen);
-            if (chosen == null) return;
-            var strays = _elements.Where(e => e.Key != _chosen && e.Resolved == 1).ToList();
-            if (now - _assignAt >= AssignMs)
+            bool changed = false;
+            for (int i = 0; i < Channels; i++) changed |= _channels[i].Ddi != _infoDdi[i];
+            if (changed || now - _infoAt >= InfoMs)
             {
-                _assignAt = now;
-                bool alone = _elements.Count(e => e.Ddi == chosen.Ddi) == 1;
-                if (chosen.Resolved != 1 && (!alone || chosen.Mode != 0)) Send(Assign(chosen, 1, 1));
-                foreach (var s in strays) Send(Assign(s, 2, 0));
+                _infoAt = now;
+                for (int i = 0; i < Channels; i++) { _infoDdi[i] = _channels[i].Ddi; Send(ChannelInfo(i + 1, _channels[i].Ddi)); }
             }
-            // Another element would get this dose too: not until the TC has taken it off the channel.
-            if (strays.Count > 0) return;
-            if (now - _fixAt >= FixMs) return; // no position: the TC goes to the default rate by itself after 3 s
-            if (_ask) { _ask = false; Send(Setpoint(RxStateDdi, AskAgain)); }
-
-            long value = _target is { } t ? (long)Math.Round(Math.Clamp(t * _unit.Steps, 0, int.MaxValue)) : -2;
-            if (value == _sentValue && now - _sentAt < ResendMs) return;
-            _sentValue = value; _sentAt = now;
-            Send(value >= 0 ? Setpoint(_unit.Ddi, (int)value) : Setpoint(RxStateDdi, OffMap));
+            for (int i = 0; i < Channels; i++)
+            {
+                var c = _channels[i];
+                if (c.ReleaseUntil == Never || now - c.SentAt < ResendMs) continue;
+                c.SentAt = now;
+                Send(Value(RxStateDdi, HandBack, i + 1));
+            }
+            foreach (var d in _dosers.Values) if (d.On && d.Now != null) SendDose(d, now, fix);
         }
+    }
+
+    private void SendDose(Doser d, long now, bool fix)
+    {
+        // Other dosers the TC has on this channel would get this dose too: not until it has taken them off.
+        var strays = _elements.Where(e => e.Key != d.Key && e.Resolved == d.Channel).ToList();
+        if (now - d.AssignAt >= AssignMs)
+        {
+            d.AssignAt = now;
+            // The TC puts a doser that is the only one of its kind on the channel of that kind by itself.
+            bool alone = _elements.Count(e => e.Ddi == d.Ddi) == 1;
+            if (d.Now!.Resolved != d.Channel && (!alone || d.Now.Mode != 0)) Send(Assign(d.Now, 1, d.Channel));
+            // One that is on asks for its own channel itself.
+            foreach (var s in strays) if (!_dosers[s.Key].On) Send(Assign(s, 2, 0));
+        }
+        if (strays.Count > 0 || !fix) return; // no position: the TC goes to the default rate by itself after 3 s
+        if (d.Ask) { d.Ask = false; Send(Value(RxStateDdi, AskAgain, d.Channel)); }
+
+        long value = d.Target is { } t ? (long)Math.Round(Math.Clamp(t * d.Unit.Steps, 0, int.MaxValue)) : -2;
+        if (value == d.SentValue && now - d.SentAt < ResendMs) return;
+        d.SentValue = value; d.SentAt = now;
+        Send(value >= 0 ? Value(d.Ddi, (int)value, d.Channel) : Value(RxStateDdi, OffMap, d.Channel));
     }
 
     private void Send(byte[] packet) => _udp.SendToTaskController(packet);
@@ -423,20 +483,21 @@ public sealed class RateMapService : IDisposable
         return p;
     }
 
-    private static byte[] ChannelInfo(byte channel, int ddi)
-        => Packet(PgnChannelInfo, new[] { channel, (byte)ddi, (byte)(ddi >> 8) }.Concat(ddi != 0 ? "AgOpenWeb"u8.ToArray() : Array.Empty<byte>()).ToArray());
+    private static byte[] ChannelInfo(int channel, int ddi)
+        => Packet(PgnChannelInfo, new[] { (byte)channel, (byte)ddi, (byte)(ddi >> 8) }
+            .Concat(ddi != 0 ? Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"AgOpenWeb {channel}")) : Array.Empty<byte>()).ToArray());
 
-    private static byte[] Setpoint(int ddi, int value)
-        => Packet(PgnProcessData, (byte)ddi, (byte)(ddi >> 8), (byte)value, (byte)(value >> 8), (byte)(value >> 16), (byte)(value >> 24), 1);
+    private static byte[] Value(int ddi, int value, int channel)
+        => Packet(PgnProcessData, (byte)ddi, (byte)(ddi >> 8), (byte)value, (byte)(value >> 8), (byte)(value >> 16), (byte)(value >> 24), (byte)channel);
 
     // mode 1: channel; mode 2: none, the implement's own rate.
-    private static byte[] Assign(Element e, byte mode, byte channel)
+    private static byte[] Assign(Element e, byte mode, int channel)
     {
         var b = new byte[14];
         BinaryPrimitives.WriteUInt64LittleEndian(b, e.Name);
         BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(8), (ushort)e.Number);
         BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(10), (ushort)e.Ddi);
-        b[12] = mode; b[13] = channel;
+        b[12] = mode; b[13] = (byte)channel;
         return Packet(PgnAssign, b);
     }
 
@@ -445,18 +506,20 @@ public sealed class RateMapService : IDisposable
     private void OnData(object? sender, UdpDataReceivedEventArgs e)
     {
         if (e.PGN is not (PgnActuals or PgnImplements)) return;
-        var d = e.Data;
-        if (d.Length < 6 || d[2] != TcSource || d.Length < d[4] + 6) return;
-        var b = d.AsSpan(5, d[4]);
+        var data = e.Data;
+        if (data.Length < 6 || data[2] != TcSource || data.Length < data[4] + 6) return;
+        var b = data.AsSpan(5, data[4]);
         lock (_lock)
         {
-            if (e.PGN == PgnImplements) ReadImplement(b);
-            // Channel 1's actual rate, valid, in the DDI that goes with the setpoint's (the next number).
-            else if (b.Length >= 15 && b[0] == 1 && (b[14] & 1) != 0 && BinaryPrimitives.ReadUInt16LittleEndian(b[1..]) == _unit.Ddi + 1)
-            {
-                _actual = BinaryPrimitives.ReadInt32LittleEndian(b[3..]) / _unit.Steps;
-                _actualAt = _now();
-            }
+            if (e.PGN == PgnImplements) { ReadImplement(b); return; }
+            // A channel's actual rate, valid, in the DDI that goes with the setpoint's (the next number).
+            if (b.Length < 15 || (b[14] & 1) == 0) return;
+            foreach (var d in _dosers.Values)
+                if (d.On && d.Channel == b[0] && BinaryPrimitives.ReadUInt16LittleEndian(b[1..]) == d.Ddi + 1)
+                {
+                    d.Actual = BinaryPrimitives.ReadInt32LittleEndian(b[3..]) / d.Unit.Steps;
+                    d.ActualAt = _now();
+                }
         }
     }
 
@@ -465,26 +528,24 @@ public sealed class RateMapService : IDisposable
         if (b.Length < 4) return;
         int generation = BinaryPrimitives.ReadUInt16LittleEndian(b), row = b[2], rows = b[3];
         if (generation != _generation) { _generation = generation; _rows.Clear(); }
-        if (rows == 0) { _listAt = _now(); _elements = new(); return; }
+        if (rows == 0) { _listAt = _now(); _elements = new(); MeetDosers(); return; }
         if (b.Length < 24 || b.Length < 24 + b[23]) return;
         _rows[row] = new Element(BinaryPrimitives.ReadUInt64LittleEndian(b[4..]), BinaryPrimitives.ReadUInt16LittleEndian(b[12..]),
-            BinaryPrimitives.ReadUInt16LittleEndian(b[14..]), b[16], b[17], b[18], b[19], b[20], b[21],
-            Encoding.UTF8.GetString(b.Slice(24, b[23])).Trim(), Encoding.UTF8.GetString(b[(24 + b[23])..]).Trim('\0', ' '));
+            BinaryPrimitives.ReadUInt16LittleEndian(b[14..]), b[16], b[17], b[18], b[19], b[20],
+            Encoding.UTF8.GetString(b.Slice(24, b[23])).Trim('\0', ' '), Encoding.UTF8.GetString(b[(24 + b[23])..]).Trim('\0', ' '));
         if (_rows.Count < rows) return;
         _listAt = _now();
-        var before = Selected()?.Key;
-        _elements = _rows.OrderBy(r => r.Key).Select(r => r.Value).Where(x => x.Ddi is 1 or 6 or 11).ToList();
-        if (_elements.Exists(x => x.Key == _chosen)) _seenAt = _listAt;
-        if (!_on && Selected() is { } now && now.Key != before && now.Ddi != _unit.Ddi) _unit = RateUnit.All.First(u => u.Ddi == now.Ddi);
+        _elements = _rows.OrderBy(r => r.Key).Select(r => r.Value).Where(x => x.Ddi is 1 or 6 or 11).DistinctBy(x => x.Key).ToList();
+        MeetDosers();
     }
 
     // ---- For the screens ----
 
-    /// <summary>The map's zones for drawing, in field metres; "[]" without one.</summary>
-    public string ZonesJson()
+    /// <summary>A doser's zones for drawing, in field metres; "[]" without a map.</summary>
+    public string ZonesJson(string key)
     {
-        PlacedRateMap? map; int column;
-        lock (_lock) { map = _map; column = _column; }
+        PlacedRateMap? map = null; int column = 0;
+        lock (_lock) if (_dosers.TryGetValue(key, out var d)) { map = d.Map; column = d.Column; }
         return map?.ZonesJson(column) ?? "[]";
     }
 
@@ -495,53 +556,57 @@ public sealed class RateMapService : IDisposable
             using var ms = new MemoryStream();
             using (var w = new Utf8JsonWriter(ms))
             {
+                // In the TC's order, then those that are on and not listed just now.
+                var shown = _elements.Select(e => _dosers.GetValueOrDefault(e.Key)).OfType<Doser>()
+                    .Concat(_dosers.Values.Where(d => d.On && d.Now == null)).ToList();
                 w.WriteStartObject();
                 // The button: an implement that takes a rate, or one that may (RateController has the TC).
-                w.WriteBoolean("tool", _elements.Count > 0 || _on || (_other && _udp.IsTaskControllerHeard));
+                w.WriteBoolean("tool", shown.Count > 0 || (_other && _udp.IsTaskControllerHeard));
                 w.WriteBoolean("other", _other);
                 w.WriteBoolean("field", _fieldDir != null);
-                w.WriteBoolean("on", _on);
-                w.WriteString("notice", _notice);
-                w.WriteNumber("version", _version);
-                var selected = Selected();
-                w.WriteStartArray("elements");
-                foreach (var e in _elements)
-                {
-                    w.WriteStartObject();
-                    w.WriteString("key", e.Key);
-                    w.WriteString("name", e.Label);
-                    w.WriteString("tool", e.Implement);
-                    w.WriteNumber("state", e.State);
-                    w.WriteBoolean("ours", e.Resolved == 1);
-                    w.WriteBoolean("chosen", e == selected);
-                    w.WriteEndObject();
-                }
+                w.WriteStartArray("dosers");
+                foreach (var d in shown) WriteDoser(w, d);
                 w.WriteEndArray();
-                w.WriteStartArray("units");
-                foreach (var u in RateUnit.All) if (selected == null || u.Ddi == selected.Ddi) w.WriteStringValue(u.Id);
-                w.WriteEndArray();
-                w.WriteString("unit", _unit.Id);
-                w.WriteNumber("percent", _percent);
-                w.WriteNumber("manual", _manual);
-                w.WriteString("noValue", _noValue.ToString());
-                if (_map is { } map)
-                {
-                    w.WriteStartObject("map");
-                    w.WriteString("name", map.Data.Name);
-                    w.WriteNumber("zones", map.Data.Zones.Count);
-                    w.WriteNumber("column", _column);
-                    w.WriteStartArray("columns");
-                    foreach (var c in map.Data.Columns) w.WriteStringValue(c);
-                    w.WriteEndArray();
-                    if (map.Data.Range(_column) is { } r) { w.WriteNumber("min", r.Min); w.WriteNumber("max", r.Max); }
-                    w.WriteEndObject();
-                    w.WriteString("where", _where);
-                    if (_target is { } t) w.WriteNumber("dose", Math.Round(t, 3));
-                }
-                if (_on && _actual is { } a && _now() - _actualAt < 3000) w.WriteNumber("actual", Math.Round(a, 3));
                 w.WriteEndObject();
             }
             return Encoding.UTF8.GetString(ms.ToArray());
         }
+    }
+
+    private void WriteDoser(Utf8JsonWriter w, Doser d)
+    {
+        w.WriteStartObject();
+        w.WriteString("key", d.Key);
+        w.WriteString("name", d.Now?.Label ?? "");
+        w.WriteString("tool", d.Now?.Implement ?? "");
+        w.WriteNumber("state", d.Now?.State ?? 0);
+        w.WriteBoolean("ours", d.On && d.Now?.Resolved == d.Channel);
+        w.WriteBoolean("applying", d.Now?.Applying == true);
+        w.WriteBoolean("on", d.On);
+        w.WriteString("notice", d.Notice);
+        w.WriteNumber("version", d.Version);
+        w.WriteStartArray("units");
+        foreach (var u in RateUnit.All) if (u.Ddi == d.Ddi) w.WriteStringValue(u.Id);
+        w.WriteEndArray();
+        w.WriteString("unit", d.Unit.Id);
+        w.WriteNumber("percent", d.Percent);
+        w.WriteNumber("manual", d.Manual);
+        w.WriteString("noValue", d.NoValue.ToString());
+        if (d.Map is { } map)
+        {
+            w.WriteStartObject("map");
+            w.WriteString("name", map.Data.Name);
+            w.WriteNumber("zones", map.Data.Zones.Count);
+            w.WriteNumber("column", d.Column);
+            w.WriteStartArray("columns");
+            foreach (var c in map.Data.Columns) w.WriteStringValue(c);
+            w.WriteEndArray();
+            if (map.Data.Range(d.Column) is { } r) { w.WriteNumber("min", r.Min); w.WriteNumber("max", r.Max); }
+            w.WriteEndObject();
+            w.WriteString("where", d.Where);
+            if (d.Target is { } t) w.WriteNumber("dose", Math.Round(t, 3));
+        }
+        if (d.On && d.Actual is { } a && _now() - d.ActualAt < 3000) w.WriteNumber("actual", Math.Round(a, 3));
+        w.WriteEndObject();
     }
 }
