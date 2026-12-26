@@ -56,6 +56,7 @@ internal static class IsobusToolRemote
             timer.Dispose();
             tool.Dispose();
             launcher?.Dispose();
+            LocalIsoBridge.Shared.Dispose();
             if (_launcher == launcher) _launcher = null;
             if (_service == tool) _service = null;
         };

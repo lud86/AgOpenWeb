@@ -80,7 +80,7 @@ jobs:
       - name: Tester les modifications du fork
         if: steps.merge.outputs.build == 'true'
         run: |
-          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService|RateMapTests|IsobusToolTests|TaskControllerLauncherTests|IsobusTaskController"
+          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService|RateMapTests|IsobusToolTests|TaskControllerLauncherTests|LocalIsoBridgeTests|IsobusTaskController"
           dotnet test Tests/AgOpenWeb.RemoteServer.Tests/ -p:DesktopOnly=true
 
       - name: Essayer le choix de dossier dans l'application
@@ -115,8 +115,13 @@ jobs:
           essai tc
           # Celui qui commande chaque rampe d'un outil à plusieurs produits (pas encore dans le develop officiel au 26/12/2026).
           tc rampes AgOpenGPS-Official/AOG-TaskController feature/per-boom-section-control || tc rampes AgOpenGPS-Official/AOG-TaskController develop
+          # Et par une seule liaison AOW pour le VT et le TC, comme avec le boîtier : la passerelle de SharpIsoTerm sur vcan0.
+          git clone -q --depth 1 https://github.com/chriskinal/SharpIsoTerm.git "$RUNNER_TEMP/sit"
+          cmake -S "$RUNNER_TEMP/sit/gateway/linux" -B "$RUNNER_TEMP/sit/b" > /dev/null && cmake --build "$RUNNER_TEMP/sit/b" --target aow-linkd > /dev/null
+          "$RUNNER_TEMP/sit/b/aow-linkd" --can vcan0 --name "ECU AOG" > "$RUNNER_TEMP/aow.log" 2>&1 & AOW=$!
           sleep 5
-          essai rampes rampes
+          essai rampes rampes || { cat "$RUNNER_TEMP/aow.log"; exit 1; }
+          kill $AOW
 
       - name: Compiler pour Windows
         if: steps.merge.outputs.build == 'true'

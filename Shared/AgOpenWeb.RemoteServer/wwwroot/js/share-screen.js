@@ -17,8 +17,8 @@ const ShareScreen = (() => {
       updateSure: 'Replace the widths, the offset and the hitch of “{p}” with what the implement says? Its other settings stay.',
       check: 'Check in the tool’s settings:', notes: { width: 'the width (the implement doesn’t say it)', hitch: 'the hitch: mounted or towed', length: 'the distance behind the tractor', many: 'the sections (more than 64)' },
       run: { off: 'AOG-TaskController is not running.', starting: 'Starting AOG-TaskController…', silent: 'AOG-TaskController runs but isn’t heard. Check its network (192.168.5) and the Windows firewall.', noprogram: 'AOG-TaskController isn’t installed on this tablet.',
-        nobridge: 'The box doesn’t answer on its ISOBridge at {a}. On its web page, set “Liaison PC” to “Les deux”.', full: 'All the box’s ISOBridge places are taken: close another program that uses it.', failed: 'AOG-TaskController stopped. It will be started again.', running: '' },
-      autorun: 'Start with AgOpenWeb', yes: 'YES', no: 'NO', address: 'Box address', badaddress: 'Four numbers, such as 192.168.5.126',
+        nobridge: 'Connect the VT to the box first (⚙ above, AOW link): the task controller uses the same link.', nolink: 'Waiting for the VT’s link: the task controller uses the same one.', port: 'Port 9200 is taken by another program on this tablet.', full: 'All the box’s ISOBridge places are taken: close another program that uses it.', failed: 'AOG-TaskController stopped. It will be started again.', running: '' },
+      link: 'Link to the bus', same: 'same as the VT', foreign: 'AOG-TaskController was started by another program, so it doesn’t use the VT’s link. Close it: AgOpenWeb will start its own.', autorun: 'Start with AgOpenWeb', yes: 'YES', no: 'NO', address: 'Box address', badaddress: 'Four numbers, such as 192.168.5.126',
       control: 'Section control', auto: 'AUTO', manual: 'MANUAL', dosers: 'Rates', nomap: 'no map', applied: 'applied', viewonly: 'View only: another screen has control',
       said: { created: 'New tool saved: {p}', made: 'New tool saved and in use: {p}', picked: 'Tool in use: {p}', updated: 'Tool updated: {p}', save: 'The tool couldn’t be saved or read.', working: 'Turn AutoSteer and the sections off first.' },
     },
@@ -30,8 +30,8 @@ const ShareScreen = (() => {
       updateSure: 'Remplacer les largeurs, le décalage et l’attelage de « {p} » par ce que dit l’outil ? Ses autres réglages restent.',
       check: 'À vérifier dans les réglages de l’outil :', notes: { width: 'la largeur (l’outil ne la donne pas)', hitch: 'l’attelage : porté ou traîné', length: 'la distance derrière le tracteur', many: 'les tronçons (plus de 64)' },
       run: { off: 'AOG-TaskController n’est pas lancé.', starting: 'Démarrage d’AOG-TaskController…', silent: 'AOG-TaskController tourne mais n’est pas entendu. Vérifie son réseau (192.168.5) et le pare-feu Windows.', noprogram: 'AOG-TaskController n’est pas installé sur cette tablette.',
-        nobridge: 'Le boîtier ne répond pas en ISOBridge à l’adresse {a}. Sur sa page web, mets « Liaison PC » sur « Les deux ».', full: 'Toutes les places ISOBridge du boîtier sont prises : ferme un autre programme qui l’utilise.', failed: 'AOG-TaskController s’est arrêté. Il va être relancé.', running: '' },
-      autorun: 'Démarrer avec AgOpenWeb', yes: 'OUI', no: 'NON', address: 'Adresse du boîtier', badaddress: 'Quatre nombres, par exemple 192.168.5.126',
+        nobridge: 'Connecte d’abord le VT au boîtier (⚙ au-dessus, AOW link) : le Task Controller passe par la même liaison.', nolink: 'En attente de la liaison du VT : le Task Controller passe par la même.', port: 'Le port 9200 est pris par un autre programme sur cette tablette.', full: 'Toutes les places ISOBridge du boîtier sont prises : ferme un autre programme qui l’utilise.', failed: 'AOG-TaskController s’est arrêté. Il va être relancé.', running: '' },
+      link: 'Liaison au bus', same: 'la même que le VT', foreign: 'AOG-TaskController a été lancé par un autre programme, donc il n’utilise pas la liaison du VT. Ferme-le : AgOpenWeb lancera le sien.', autorun: 'Démarrer avec AgOpenWeb', yes: 'OUI', no: 'NON', address: 'Adresse du boîtier', badaddress: 'Quatre nombres, par exemple 192.168.5.126',
       control: 'Coupure de tronçons', auto: 'AUTO', manual: 'MANUEL', dosers: 'Doses', nomap: 'pas de carte', applied: 'appliquée', viewonly: 'Lecture seule : un autre écran a la main',
       said: { created: 'Nouvel outil enregistré : {p}', made: 'Nouvel outil enregistré et utilisé : {p}', picked: 'Outil utilisé : {p}', updated: 'Outil mis à jour : {p}', save: 'L’outil n’a pas pu être enregistré ou lu.', working: 'Coupe d’abord l’autoguidage et les tronçons.' },
     },
@@ -84,7 +84,10 @@ const ShareScreen = (() => {
     const a = box();
     const run = s && s.run;
     if (link === 'off' && run) a.append(el('div', '', fill(t.run[run.state] || t.off, { a: run.address })));
-    else if (link !== 'found') a.append(el('div', '', fill(t[link], { n: cells.length })));
+    else if (link !== 'found') {
+      a.append(el('div', '', fill(t[link], { n: cells.length })));
+      if (link === 'none' && run && run.shared && !run.ours) a.append(el('div', 'color:#ffb347;margin-top:4px', t.foreign));
+    }
     else {
       const num = v => v.toLocaleString(french() ? 'fr' : 'en');
       a.append(el('div', 'font-weight:700;font-size:16px', s.name || s.profile), el('div', 'color:var(--text-2);margin-top:2px', fill(s.sections === 1 ? t.one : t.size, { w: num(s.width), n: s.sections }) + ', ' + t.mount[s.mount]));
@@ -123,7 +126,8 @@ const ShareScreen = (() => {
     if (run) {
       const c = box(), line = el('div', 'display:flex;align-items:center;gap:8px'), b = button(run.auto ? t.yes : t.no, () => transport.send('tcrun.auto|' + (run.auto ? 0 : 1)), run.auto ? '#1f8f3f' : '');
       b.style.flex = '0 0 90px'; line.append(el('div', 'flex:1', t.autorun), b); c.append(line);
-      if (run.bridge) {
+      if (run.shared) { const l = el('div', 'display:flex;gap:8px;margin-top:8px'); l.append(el('div', 'flex:1', t.link), el('div', 'font-weight:600', t.same)); c.append(l); }
+      else if (run.bridge) {
         const i = el('input', 'width:150px;height:44px;text-align:center'); i.className = 'cfg-num'; i.id = 'tc-address'; i.type = 'text'; i.inputMode = 'decimal'; i.value = run.address; i.readOnly = !iHoldControl;
         i.addEventListener('change', () => {
           const v = i.value.trim().replace(/,/g, '.');

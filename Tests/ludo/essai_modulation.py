@@ -37,7 +37,7 @@ def ecoute():
             if ddi in (6, 11, 158): bus.append((time.time(), ddi, v, d[0] >> 4 | d[1] << 4))
 threading.Thread(target=ecoute, daemon=True).start()
 def run(name, args, **env): return subprocess.Popen([str(a) for a in args], cwd=work, env={**os.environ, **env}, stdout=open(work/(name+'.log'), 'w'), stderr=subprocess.STDOUT)
-(data/'AgOpenWeb'/'task-controller.json').write_text(json.dumps({'Auto': True, 'Adapter': 'socketcan' if len(sys.argv) > 5 else 'ISOBridge', 'Channel': 'vcan0' if len(sys.argv) > 5 else '127.0.0.1', 'Instance': 1, 'Program': str(tc) if len(sys.argv) > 5 else ''}))
+(data/'AgOpenWeb'/'task-controller.json').write_text(json.dumps({'Auto': True, 'Adapter': 'ISOBridge', 'Channel': '127.0.0.1', 'Instance': 1, 'Program': str(tc) if len(sys.argv) > 5 else ''}))
 ps = [run('app', [app/'AgOpenWeb.Desktop', '--headless'], AGOPENWEB_DATA=str(data), XDG_CONFIG_HOME=str(work/'conf')),
       ]
 # Avec « rampes », c'est AgOpenWeb qui lance le TC et qui l'arrête ; sinon on le lance ici pour lire son journal.
@@ -80,6 +80,9 @@ try:
         def aller(e, n): lon, lat = at(e, n); send(f'sim.setCoords|{lat:.9f},{lon:.9f}')
         aller(50, 100); send('import.scan'); page.wait_for_timeout(1000); send('field.fromKml|Essai.kml\tEssai')
         attendre('champ ouvert', lambda: tout().get('field'))
+        if LANCE:
+            page.wait_for_timeout(3000); assert not page.evaluate('!!(statusBar && statusBar.isobus)'); print('OK   pas de TC sans liaison')
+            send('vt.gateway|127.0.0.1')
         attendre('le TC est entendu', lambda: page.evaluate('!!(statusBar && statusBar.isobus)'), 40)
         assert not page.locator('#rn-ratemap').is_visible(), 'bouton visible sans outil'; print('OK   pas de bouton sans outil')
         ps.append(run('outil', [tool, '--can_adapter=socketcan', '--can_channel=vcan0', '--preset=seeder']))
@@ -153,6 +156,7 @@ try:
         attendre('outil rebranché : repris tout seul', lambda: it().get('active') and it().get('said') == 'picked', 60); assert outils() == avant; print('OK   pas recréé')
         ps[-1].terminate(); attendre('outil débranché : plus de bouton', lambda: not page.locator('#rn-ratemap').is_visible(), 40)
     if LANCE:
+        assert '--can_channel=127.0.0.1' in subprocess.run(['ps', 'axww'], capture_output=True, text=True).stdout
         assert not subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; ps[0].send_signal(2); ps[0].wait(30); time.sleep(1)
         assert subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; print('OK   TC lancé puis arrêté par AgOpenWeb')
     print('ESSAI MODULATION RÉUSSI')

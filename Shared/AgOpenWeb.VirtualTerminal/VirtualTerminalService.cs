@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using SharpIsoTerm;
 using AgOpenWeb.Services;
 using AgOpenWeb.Services.Interfaces;
+using AgOpenWeb.Services.Isobus;
 using Microsoft.Extensions.Logging;
 
 namespace AgOpenWeb.VirtualTerminal;
@@ -198,6 +199,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
                 oldStack = _stack; oldLink = _link; oldAdapter = _adapter; oldKeys = _keys;
                 _stack = null; _link = null; _adapter = null; _keys = null;
             }
+            LocalIsoBridge.Shared.SetBus(null);
             // Keys released first, then the link, then the terminals (the library's order).
             oldKeys?.AbortAll();
             oldLink?.Stop();
@@ -255,6 +257,21 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
         return stack;
     }
 
+    // The task controller on this computer uses this same link (lud86 fork, LocalIsoBridge): it hears the bus and the
+    // terminals, and what it sends goes to both.
+    private static FrameSender Share(FrameSender send) => (channel, id, data, extended) =>
+    {
+        send(channel, id, data, extended);
+        LocalIsoBridge.Shared.ToClients(id, data, extended);
+    };
+
+    private static void ShareWithTaskController(VirtualTerminalStack stack, FrameSender send) =>
+        LocalIsoBridge.Shared.SetBus((id, data, extended) =>
+        {
+            send(0, id, data, extended);
+            stack.Receive(id, data, extended);
+        });
+
     // An slcan adapter on this device: no round trip or bus state to show; "connecting" while it
     // isn't there, with why (not plugged in, waiting for permission).
     private void ConnectAdapter(string adapter, int count)
@@ -264,8 +281,10 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
             var link = new SlcanLink(adapter);
             // An implement's upload 16 frames at a time, not 255: a USB adapter's reads (Android's
             // most) fall behind a long burst on a full bus, and a frame lost aborts the upload.
-            var stack = NewStack(link.Send, count, packetsPerCts: 16);
+            var stack = NewStack(Share(link.Send), count, packetsPerCts: 16);
             stack.Attach(link);
+            ShareWithTaskController(stack, link.Send);
+            link.FrameReceived += (_, id, data, extended, _) => LocalIsoBridge.Shared.ToClients(id, data, extended);
             link.HandlerFailed += e => _log?.LogWarning(e, "VT adapter handler failed");
             link.Connected += info => SetLink("connected", "", info);
             link.Disconnected += (why, text) => SetLink("connecting", text.Length > 0 ? $"{why}: {text}" : why.ToString(), null);
@@ -296,8 +315,10 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
         try
         {
             var link = new AowLink(host, port, name: "AgOpenWeb on " + DeviceName());
-            var stack = NewStack(link.Send, count);
+            var stack = NewStack(Share(link.Send), count);
             stack.Attach(link);
+            ShareWithTaskController(stack, link.Send);
+            link.FrameReceived += (_, id, data, extended, _) => LocalIsoBridge.Shared.ToClients(id, data, extended);
             link.HandlerFailed += e => _log?.LogWarning(e, "VT link handler failed");
             link.Connected += info => SetLink("connected", "", info.Name);
             // Down, or a try that never came up (refused while another terminal has the gateway: said
@@ -356,6 +377,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
             if (gatewayName is not null) _gatewayName = gatewayName;
             if (state != "connected") _rtt = double.NaN;
         }
+        LocalIsoBridge.Shared.SetUp(state == "connected");
         PublishLink(force: true);
     }
 

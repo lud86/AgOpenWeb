@@ -37,12 +37,30 @@ public class TaskControllerLauncherTests
     }
 
     [Test]
+    public void With_a_terminal_link_the_task_controller_waits_for_it()
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var program = Path.Combine(dir, "tc"); File.WriteAllText(program, "");
+            File.WriteAllText(Path.Combine(dir, TaskControllerLauncher.FileName), System.Text.Json.JsonSerializer.Serialize(new TaskControllerLauncher.Settings(Program: program)));
+            using var bridge = new LocalIsoBridge(); bridge.Open(0);
+            using var l = new TaskControllerLauncher(dir, () => false, bridge);
+            bridge.SetBus((_, _, _) => { });
+            l.Tick();
+            Assert.That(l.State, Is.EqualTo("nolink"));
+            Assert.That(l.StateJson(), Does.Contain("\"shared\":true"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Test]
     public void No_answer_is_said_and_only_an_address_is_taken_from_a_screen()
     {
         var dir = Directory.CreateTempSubdirectory().FullName;
         try
         {
-            using var l = new TaskControllerLauncher(dir, () => false);
+            using var l = new TaskControllerLauncher(dir, () => false, new LocalIsoBridge());
             l.Command("tcrun.address", "192.168.1.7 --x=y"); l.Command("tcrun.address", "1");
             Assert.That(l.StateJson(), Does.Contain("192.168.5.126"));
             l.Command("tcrun.address", "192.168.1.7"); l.Command("tcrun.auto", "0");

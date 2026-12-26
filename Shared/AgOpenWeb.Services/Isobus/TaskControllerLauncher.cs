@@ -17,8 +17,8 @@ namespace AgOpenWeb.Services.Isobus;
 
 /// <summary>
 /// Starts AOG-TaskController beside the app and stops it with the app, as AgIO does for AgOpenGPS (lud86 fork). It is
-/// started only when the box answers on its ISOBridge (the task controller gives up at once otherwise) and none runs
-/// yet; one started by hand or by AgIO is left alone. One that ends is started again, less and less often.
+/// given the terminal's own link to the bus (<see cref="LocalIsoBridge"/>) when there is one, else the box's ISOBridge, and
+/// started only once that answers (the task controller gives up at once otherwise) and none runs yet; one started by hand or by AgIO is left alone. One that ends is started again, less and less often.
 /// <para>A screen may turn it on or off and give the box's address. The program's own path is found on this computer or
 /// written in <c>task-controller.json</c> by hand: it is never taken from a screen, or anyone on the network could have
 /// this computer run a program of their choice.</para>
@@ -38,18 +38,25 @@ public sealed class TaskControllerLauncher : IDisposable
     private Settings _settings;
     private Process? _ours;
     private Timer? _timer;
+    private readonly LocalIsoBridge _shared;
+    private string _channel = "";  // what ours was started with
     private int _busy, _failures;
     private long _next, _startedAt;
     private bool _stopped;
     private string _state = "off";
 
     /// <param name="heard">Whether a task controller's heartbeat is heard.</param>
-    public TaskControllerLauncher(string dataFolder, Func<bool> heard)
+    /// <param name="shared">The terminal's link shared on this computer.</param>
+    public TaskControllerLauncher(string dataFolder, Func<bool> heard, LocalIsoBridge? shared = null)
     {
+        _shared = shared ?? LocalIsoBridge.Shared;
         _file = Path.Combine(dataFolder, FileName);
         _heard = heard;
         _settings = Read();
     }
+
+    // The terminal's link is set up: the task controller uses it too.
+    private bool ViaTerminal(Settings s) => s.Adapter == Bridge && _shared.Configured;
 
     public void Start() => _timer ??= new Timer(_ =>
     {
@@ -59,7 +66,7 @@ public sealed class TaskControllerLauncher : IDisposable
         finally { Volatile.Write(ref _busy, 0); }
     }, null, 2000, 1000);
 
-    /// <summary>off, noprogram, nobridge, full, starting, running, silent (it runs but isn't heard), failed.</summary>
+    /// <summary>off, noprogram, nobridge, nolink (the terminal's link is down), full, starting, running, silent (it runs but isn't heard), failed.</summary>
     public string State { get { lock (_lock) return _state; } }
 
     private void Set(string state) { lock (_lock) _state = state; }
@@ -83,6 +90,17 @@ public sealed class TaskControllerLauncher : IDisposable
                 _state = "failed";
             }
         }
+        bool shared = ViaTerminal(s);
+        if (shared) _shared.Open();
+        var channel = shared ? "127.0.0.1" : s.Channel;
+        if (running && _channel != channel)
+        {
+            // The terminal was given a link, or lost its setting: ours starts again on the right one.
+            Process? old;
+            lock (_lock) { old = _ours; _ours = null; _next = 0; _failures = 0; }
+            if (old != null) End(old);
+            return;
+        }
         if (_heard()) { Set("running"); return; }
         if (running) { Set(now - _startedAt > 15000 ? "silent" : "starting"); return; }
         if (!s.Auto) { Set("off"); return; }
@@ -90,9 +108,14 @@ public sealed class TaskControllerLauncher : IDisposable
         if (AnotherRuns()) { Set("silent"); return; }
         var program = FindProgram(s);
         if (program == null) { Set("noprogram"); return; }
-        if (s.Adapter == Bridge)
+        if (shared)
         {
-            var answer = AskBridge(s.Channel);
+            if (!_shared.Listening) { Set("port"); return; }
+            if (!_shared.Up) { Set("nolink"); return; }
+        }
+        else if (s.Adapter == Bridge)
+        {
+            var answer = AskBridge(channel);
             if (answer != "ok") { Set(answer); return; }
         }
         lock (_lock)
@@ -100,8 +123,9 @@ public sealed class TaskControllerLauncher : IDisposable
             if (_stopped || _settings != s) return;
             try
             {
-                _ours = Process.Start(StartInfo(program, s));
+                _ours = Process.Start(StartInfo(program, s with { Channel = channel }));
                 _startedAt = now;
+                _channel = channel;
                 _state = "starting";
             }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
@@ -190,7 +214,7 @@ public sealed class TaskControllerLauncher : IDisposable
 
     public string StateJson()
     {
-        lock (_lock) return JsonSerializer.Serialize(new { state = _state, auto = _settings.Auto, address = _settings.Channel, bridge = _settings.Adapter == Bridge });
+        lock (_lock) return JsonSerializer.Serialize(new { state = _state, auto = _settings.Auto, address = _settings.Channel, bridge = _settings.Adapter == Bridge, shared = ViaTerminal(_settings), ours = _ours != null });
     }
 
     // Closed as AgIO does it (its window is told to), and ended if it doesn't.
