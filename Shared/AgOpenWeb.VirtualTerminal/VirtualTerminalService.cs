@@ -265,6 +265,12 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
         LocalIsoBridge.Shared.ToClients(id, data, extended);
     };
 
+    private static void FromBus(uint id, ReadOnlySpan<byte> data, bool extended)
+    {
+        LiveGeometry.Shared.Heard(id, data, extended);
+        LocalIsoBridge.Shared.ToClients(id, data, extended);
+    }
+
     private static void ShareWithTaskController(VirtualTerminalStack stack, FrameSender send) =>
         LocalIsoBridge.Shared.SetBus((id, data, extended) =>
         {
@@ -284,7 +290,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
             var stack = NewStack(Share(link.Send), count, packetsPerCts: 16);
             stack.Attach(link);
             ShareWithTaskController(stack, link.Send);
-            link.FrameReceived += (_, id, data, extended, _) => LocalIsoBridge.Shared.ToClients(id, data, extended);
+            link.FrameReceived += (_, id, data, extended, _) => FromBus(id, data, extended);
             link.HandlerFailed += e => _log?.LogWarning(e, "VT adapter handler failed");
             link.Connected += info => SetLink("connected", "", info);
             link.Disconnected += (why, text) => SetLink("connecting", text.Length > 0 ? $"{why}: {text}" : why.ToString(), null);
@@ -318,7 +324,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
             var stack = NewStack(Share(link.Send), count);
             stack.Attach(link);
             ShareWithTaskController(stack, link.Send);
-            link.FrameReceived += (_, id, data, extended, _) => LocalIsoBridge.Shared.ToClients(id, data, extended);
+            link.FrameReceived += (_, id, data, extended, _) => FromBus(id, data, extended);
             link.HandlerFailed += e => _log?.LogWarning(e, "VT link handler failed");
             link.Connected += info => SetLink("connected", "", info.Name);
             // Down, or a try that never came up (refused while another terminal has the gateway: said

@@ -157,6 +157,31 @@ try:
         ps.append(run('outil', [tool, '--can_adapter=socketcan', '--can_channel=vcan0', '--preset=seeder']))
         attendre('outil rebranché : repris tout seul', lambda: it().get('active') and it().get('said') == 'picked', 60); assert outils() == avant; print('OK   pas recréé')
         ps[-1].terminate(); attendre('outil débranché : plus de bouton', lambda: not page.locator('#rn-ratemap').is_visible(), 40)
+        if MODE == 'aow':  # un épandeur à nappe courbe, comme le ZA-TS : rien dans sa description, tout pendant la connexion
+            t = lambda s: bytes([len(s)]) + s.encode(); u = lambda *v: struct.pack('<%dH' % len(v), *v)
+            nom = struct.pack('<Q', 0xA00A80002FE00077)
+            pool = b'DVC' + u(0) + t('Epandeur essai') + t('1') + nom + t('E1') + b'NAPPE01' + bytes([102, 114, 80, 0, 85, 85, 255])
+            for i, ddi, pr, tr in ((7009, 134, 0, 8), (7010, 135, 0, 8), (7011, 67, 0, 8), (7005, 160, 2, 9), (7019, 161, 0, 9), (7027, 290, 2, 8)): pool += b'DPD' + u(i, ddi) + bytes([pr, tr]) + t('x') + u(65535)
+            det = lambda i, ty, n, el, pa, *c: b'DET' + u(i) + bytes([ty]) + t(n) + u(el, pa, len(c)) + u(*c)
+            pool += b'DPT' + u(8003, 157) + struct.pack('<i', 3) + t('a') + u(65535) + det(1, 1, 'Ep', 0, 0) + det(1000, 2, 'Zones', 2, 1, 7005, 7019, 7027) + det(1001, 2, 'G', 21, 1000) + det(1002, 2, 'D', 22, 1000)
+            for i in range(8): pool += det(3000+i, 4, 'T', 100+i, 1001, 7009, 7010, 7011)
+            for i in range(8): pool += det(3500+i, 4, 'T', 500+i, 1002, 7009, 7010, 7011)
+            pool += det(5000, 6, 'P', 3, 1, 8003); (work/'nappe.ddop').write_bytes(pool)
+            ps.append(run('epandeur', [tool, '--can_adapter=socketcan', '--can_channel=vcan0', '--ddop=' + str(work/'nappe.ddop')]))
+            attendre('épandeur vu', lambda: it().get('link') in ('reading', 'found'), 60)
+            adr = next(int(m) for m in reversed(re.findall(r'address (\d+), state', (work/'epandeur.log').read_text())))
+            can = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW); can.bind(('vcan0',))
+            def nappe(bord, a):
+                for i in range(16):
+                    y = -16875 + 2250*i; el = (100+i) if i < 8 else (492+i)
+                    for ddi, v in ((134, round(-bord - a*(18000**2 - y*y))), (135, y), (67, 2250)):
+                        can.send(struct.pack('<IB3x8s', 0x8CCB8100 | adr, 8, bytes([el << 4 & 255 | 3, el >> 4]) + struct.pack('<Hi', ddi, v))); time.sleep(.002)
+            nappe(14324, 2.06e-5)
+            attendre('nappe en courbe, outil de 36 m utilisé', lambda: it().get('active') and it()['sections'] == 16 and abs(it()['width'] - 36) < .01 and it().get('pattern') and len(it().get('ahead', [])) == 16)
+            assert abs(it()['ahead'][0] + 15.1) < .2 and abs(it()['ahead'][7] + 21) < .2, it()['ahead']
+            send('field.openOnly|Essai'); page.wait_for_timeout(1500); send('sim.setCoords|%.9f,%.9f' % tuple(reversed(at(200, 40)))); page.locator('#ln-share').click()
+            send('section.manual'); [send('sim.speedUp') for _ in range(6)]; page.wait_for_timeout(9000); shot(page, 'nappe1'); print('tronçons nappe :', page.evaluate('tick.sections'))
+            nappe(7096, 2.54e-5); attendre('autre engrais : nappe plus proche', lambda: abs(it()['ahead'][7] + 15.3) < .2); page.wait_for_timeout(1500); shot(page, 'nappe2')
     if LANCE:
         assert ('--can_channel=127.0.0.1' if MODE == 'aow' else '--can_channel=vcan0') in subprocess.run(['ps', 'axww'], capture_output=True, text=True).stdout
         assert not subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; ps[0].send_signal(2); ps[0].wait(30); time.sleep(1)

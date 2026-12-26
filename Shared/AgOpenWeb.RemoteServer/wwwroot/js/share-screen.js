@@ -15,7 +15,7 @@ const ShareScreen = (() => {
       tool: 'Tool', size: '{w} m, {n} sections', one: '{w} m, 1 section', mount: { rear: 'mounted', front: 'front', trailing: 'towed' }, active: 'In use', use: 'Use this tool', update: 'Update the tool',
       waiting: 'Close the field to switch to it, or press the button.', changed: 'The implement now describes itself differently from the saved tool.', sections: 'Its number of sections was changed by hand: the implement expects {n}.',
       updateSure: 'Replace the widths, the offset and the hitch of “{p}” with what the implement says? Its other settings stay.',
-      check: 'Check in the tool’s settings:', notes: { width: 'the width (the implement doesn’t say it)', hitch: 'the hitch: mounted or towed', length: 'the distance behind the tractor', many: 'the sections (more than 64)' },
+      pattern: 'Curved pattern: {a} m behind at the edges, {b} m in the middle', check: 'Check in the tool’s settings:', notes: { width: 'the width (the implement doesn’t say it)', hitch: 'the hitch: mounted or towed', length: 'the distance behind the tractor', many: 'the sections (more than 64)' },
       run: { off: 'AOG-TaskController is not running.', starting: 'Starting AOG-TaskController…', silent: 'AOG-TaskController runs but isn’t heard. Check its network (192.168.5) and the Windows firewall.', noprogram: 'AOG-TaskController isn’t installed on this tablet.',
         nobridge: 'Connect the VT to the box first (⚙ above, AOW link): the task controller uses the same link.', nolink: 'Waiting for the VT’s link: the task controller uses the same one.', port: 'Port 9200 is taken by another program on this tablet.', full: 'All the box’s ISOBridge places are taken: close another program that uses it.', failed: 'AOG-TaskController stopped. It will be started again.', running: '' },
       link: 'Link to the bus', same: 'same as the VT', foreign: 'AOG-TaskController was started by another program, so it doesn’t use the VT’s link. Close it: AgOpenWeb will start its own.', autorun: 'Start with AgOpenWeb', yes: 'YES', no: 'NO', address: 'Box address', badaddress: 'Four numbers, such as 192.168.5.126',
@@ -28,7 +28,7 @@ const ShareScreen = (() => {
       tool: 'Outil', size: '{w} m, {n} tronçons', one: '{w} m, 1 tronçon', mount: { rear: 'porté', front: 'frontal', trailing: 'traîné' }, active: 'Utilisé', use: 'Utiliser cet outil', update: 'Mettre l’outil à jour',
       waiting: 'Ferme le champ pour passer sur cet outil, ou appuie sur le bouton.', changed: 'L’outil se décrit autrement que l’outil enregistré.', sections: 'Le nombre de tronçons a été changé à la main : l’outil en attend {n}.',
       updateSure: 'Remplacer les largeurs, le décalage et l’attelage de « {p} » par ce que dit l’outil ? Ses autres réglages restent.',
-      check: 'À vérifier dans les réglages de l’outil :', notes: { width: 'la largeur (l’outil ne la donne pas)', hitch: 'l’attelage : porté ou traîné', length: 'la distance derrière le tracteur', many: 'les tronçons (plus de 64)' },
+      pattern: 'Nappe en courbe : {a} m derrière aux bords, {b} m au centre', check: 'À vérifier dans les réglages de l’outil :', notes: { width: 'la largeur (l’outil ne la donne pas)', hitch: 'l’attelage : porté ou traîné', length: 'la distance derrière le tracteur', many: 'les tronçons (plus de 64)' },
       run: { off: 'AOG-TaskController n’est pas lancé.', starting: 'Démarrage d’AOG-TaskController…', silent: 'AOG-TaskController tourne mais n’est pas entendu. Vérifie son réseau (192.168.5) et le pare-feu Windows.', noprogram: 'AOG-TaskController n’est pas installé sur cette tablette.',
         nobridge: 'Connecte d’abord le VT au boîtier (⚙ au-dessus, AOW link) : le Task Controller passe par la même liaison.', nolink: 'En attente de la liaison du VT : le Task Controller passe par la même.', port: 'Le port 9200 est pris par un autre programme sur cette tablette.', full: 'Toutes les places ISOBridge du boîtier sont prises : ferme un autre programme qui l’utilise.', failed: 'AOG-TaskController s’est arrêté. Il va être relancé.', running: '' },
       link: 'Liaison au bus', same: 'la même que le VT', foreign: 'AOG-TaskController a été lancé par un autre programme, donc il n’utilise pas la liaison du VT. Ferme-le : AgOpenWeb lancera le sien.', autorun: 'Démarrer avec AgOpenWeb', yes: 'OUI', no: 'NON', address: 'Adresse du boîtier', badaddress: 'Quatre nombres, par exemple 192.168.5.126',
@@ -92,6 +92,7 @@ const ShareScreen = (() => {
       const num = v => v.toLocaleString(french() ? 'fr' : 'en');
       a.append(el('div', 'font-weight:700;font-size:16px', s.name || s.profile), el('div', 'color:var(--text-2);margin-top:2px', fill(s.sections === 1 ? t.one : t.size, { w: num(s.width), n: s.sections }) + ', ' + t.mount[s.mount]));
       if (s.booms.length > 1) a.append(el('div', 'color:var(--text-2);margin-top:2px', s.booms.map(b => b.name + ' : ' + b.sections).join(' · ')));
+      if (s.pattern) a.append(el('div', 'color:var(--text-2);margin-top:2px', fill(t.pattern, { a: num(s.pattern.near), b: num(s.pattern.far) })));
       const p = el('div', 'margin-top:6px', t.tool + ' : ' + (s.profile || '–')); a.append(p);
       if (s.active) p.append(el('span', 'color:#39c46a;font-weight:700;margin-left:8px', '✓ ' + t.active));
       const warn = x => a.append(el('div', 'color:#ffb347;margin-top:4px', x));
@@ -181,5 +182,6 @@ const ShareScreen = (() => {
     const again = kept.on && setInterval(() => { if (Vt.count || ++tries > 10) { clearInterval(again); if (!isOn()) enter(); } }, 500);
     setInterval(() => { render(); renderButton(); }, 500);
   });
-  return { tool };
+  // For the map: how far ahead of the tool each section works, for a pattern that isn't a straight line.
+  return { tool, ahead: () => (s && s.link === 'found' && s.active && s.ahead) || null };
 })();

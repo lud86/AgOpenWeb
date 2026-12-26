@@ -320,6 +320,13 @@ public class SectionControlService : ISectionControlService
 
         // Get section world position
         var (leftEdge, rightEdge) = GetSectionWorldPosition(index, toolPosition, toolHeading);
+        // A section that works ahead of or behind the tool's line: a spreader's curved pattern (lud86 fork).
+        if (SectionShift.Of(index) is var ahead and not 0)
+        {
+            double dE = Math.Sin(toolHeading) * ahead, dN = Math.Cos(toolHeading) * ahead;
+            leftEdge = new Vec2(leftEdge.Easting + dE, leftEdge.Northing + dN);
+            rightEdge = new Vec2(rightEdge.Easting + dE, rightEdge.Northing + dN);
+        }
         var sectionCenter = new Vec2(
             (leftEdge.Easting + rightEdge.Easting) / 2,
             (leftEdge.Northing + rightEdge.Northing) / 2

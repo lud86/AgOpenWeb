@@ -12,7 +12,8 @@ using System.Text;
 namespace AgOpenWeb.Services.Isobus;
 
 /// <summary>One section as the implement describes it, in mm; null where it doesn't say.</summary>
-public sealed record PoolSection(int? X, int? Y, int? Width);
+/// <param name="Number">Its device element number, as in process data.</param>
+public sealed record PoolSection(int? X, int? Y, int? Width, int Number = 0);
 
 /// <summary>A part of the implement with its sections (a boom, a row of coulters, one product's metering).</summary>
 public sealed record PoolBoom(string Name, int? X, int? Y, int? Width, IReadOnlyList<PoolSection> Sections);
@@ -22,14 +23,14 @@ public sealed record PoolBoom(string Name, int? X, int? Y, int? Width, IReadOnly
 /// AOG-TaskController keeps it on disk. The booms and their sections are in the task controller's own order
 /// (AgIsoStack <c>get_implement_geometry</c>), so section n here is bit n of PGN 229. Read only, no state.
 /// </summary>
-public sealed record ImplementPool(ulong Name, string Designator, int Connector, int? ConnectorX, IReadOnlyList<PoolBoom> Booms)
+public sealed record ImplementPool(ulong Name, string Designator, int Connector, int? ConnectorX, IReadOnlyList<PoolBoom> Booms, int ConnectorNumber = -1)
 {
     private const int TypeFunction = 2, TypeSection = 4, TypeConnector = 6;
     private const int OffsetX = 134, OffsetY = 135, ActualWidth = 67, DefaultWidth = 68, MaximumWidth = 70, ConnectorType = 157;
 
     public int SectionCount => Booms.Sum(b => b.Sections.Count);
 
-    private sealed record Element(int Id, int Type, string Name, int Parent, int[] Children);
+    private sealed record Element(int Id, int Type, string Name, int Number, int Parent, int[] Children);
 
     /// <exception cref="InvalidDataException">Not a pool, or one cut short.</exception>
     public static ImplementPool Parse(ReadOnlySpan<byte> b)
@@ -64,7 +65,7 @@ public sealed record ImplementPool(ulong Name, string Designator, int Connector,
                 if (b.Length < size) throw Bad();
                 var children = new int[n];
                 for (int i = 0; i < n; i++) children[i] = U16(b, at + 6 + 2 * i);
-                elements.Add(new Element(id, b[5], text, parent, children));
+                elements.Add(new Element(id, b[5], text, U16(b, at), parent, children));
             }
             else if (Tag(b, "DPT"))
             {
@@ -89,7 +90,7 @@ public sealed record ImplementPool(ulong Name, string Designator, int Connector,
         }
         int? Width(Element e) => Value(e, ActualWidth, DefaultWidth, MaximumWidth) is int w and > 0 ? w : null;
         List<PoolSection> Sections(Element e) => elements.Where(s => s.Type == TypeSection && s.Parent == e.Id)
-            .Select(s => new PoolSection(Value(s, OffsetX), Value(s, OffsetY), Width(s))).ToList();
+            .Select(s => new PoolSection(Value(s, OffsetX), Value(s, OffsetY), Width(s), s.Number)).ToList();
         PoolBoom Boom(Element e) => new(e.Name, Value(e, OffsetX), Value(e, OffsetY), Width(e), Sections(e));
 
         var booms = new List<PoolBoom>();
@@ -108,7 +109,7 @@ public sealed record ImplementPool(ulong Name, string Designator, int Connector,
         var connector = elements.FirstOrDefault(e => e.Type == TypeConnector);
         int kind = 0;
         foreach (var e in elements) if (Value(e, ConnectorType) is int c) { kind = c; break; }
-        return new ImplementPool(name, designator.Trim('\0', ' '), kind, connector == null ? null : Value(connector, OffsetX), booms);
+        return new ImplementPool(name, designator.Trim('\0', ' '), kind, connector == null ? null : Value(connector, OffsetX), booms, connector?.Number ?? -1);
     }
 
     private static InvalidDataException Bad() => new("Not an implement description");

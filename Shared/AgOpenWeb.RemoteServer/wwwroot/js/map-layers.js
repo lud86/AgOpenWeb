@@ -681,9 +681,10 @@ function toolFootprintSk(canvas) {
   const hs = Math.sin(t.heading), hc = Math.cos(t.heading); // forward (depth) dir
   const depth = 1.0, halfGap = 0.025;                    // toolDepth 2 m; 0.05 m gap
   const secs = (tick && tick.sections) || [];
-  const quad = (L, R) => {
+  const ahead = ShareScreen.ahead(); // a spreader's curved pattern (lud86 fork); null: in line
+  const quad = (L, R, a) => {
     const cmds = [];
-    const corners = [[L, -depth], [R, -depth], [R, depth], [L, depth]];
+    const corners = [[L, a - depth], [R, a - depth], [R, a + depth], [L, a + depth]];
     for (let k = 0; k < 4; k++) {
       const off = corners[k][0], d = corners[k][1];
       const xy = w2s(t.e + ps * off + hs * d, t.n + pc * off + hc * d);
@@ -696,7 +697,7 @@ function toolFootprintSk(canvas) {
     const span = scene.toolSections[i];
     const L = span.left + halfGap, R = span.right - halfGap;
     if (R - L < 0.01) continue;
-    const path = quad(L, R);
+    const path = quad(L, R, (ahead && ahead[i]) || 0);
     if (!path) continue;
     canvas.drawPath(path, SKP.sectionFill[secs[i]] || SKP.sectionFill[5]);
     canvas.drawPath(path, SKP.sectionOutline);

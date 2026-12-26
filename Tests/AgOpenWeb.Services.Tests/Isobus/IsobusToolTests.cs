@@ -12,6 +12,7 @@ using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Services;
 using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.Isobus;
+using AgOpenWeb.Services.Section;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NUnit.Framework;
@@ -20,6 +21,7 @@ namespace AgOpenWeb.Services.Tests.Isobus;
 
 /// <summary>The ISOBUS implement's description read, turned into a tool, and that tool made once (lud86 fork).</summary>
 [TestFixture]
+[NonParallelizable] // the section map and shift are the app's own
 public class IsobusToolTests
 {
     // ---- A description, as the implement sends it ----
@@ -163,6 +165,7 @@ public class IsobusToolTests
     private IUdpCommunicationService _udp = null!;
     private IsobusToolService.Activity _activity;
     private long _now;
+    private LiveGeometry _live = null!;
     private readonly List<IsobusToolService> _made = new();
 
     [SetUp]
@@ -177,6 +180,7 @@ public class IsobusToolTests
         _udp = Substitute.For<IUdpCommunicationService>();
         _activity = IsobusToolService.Activity.Idle;
         _now = 100000;
+        _live = new LiveGeometry();
     }
 
     [TearDown]
@@ -184,7 +188,7 @@ public class IsobusToolTests
 
     private IsobusToolService Service()
     {
-        var s = new IsobusToolService(_udp, _tools, _config, _store, () => _activity, a => a(), _dir, Path.Combine(_dir, "tc"), () => _now);
+        var s = new IsobusToolService(_udp, _tools, _config, _store, () => _activity, a => a(), _dir, Path.Combine(_dir, "tc"), () => _now, _live);
         _made.Add(s);
         return s;
     }
@@ -320,6 +324,61 @@ public class IsobusToolTests
         s = Service(); Run(s, 16, 12000);
         Assert.That(s.StateJson(), Does.Contain("\"changed\":false"));
         Assert.That(_store.ActualToolWidth, Is.EqualTo(said ? 36.0 : 16.0));
+    }
+
+    // What Ludovic's ZA-TS sent on 26/12/2026, two fertilisers one after the other.
+    private static readonly int[] Yara = { -15132, -16592, -17844, -18886, -19721, -20346, -20764, -20972 };
+    private static readonly int[] Potash = { -8093, -9893, -11436, -12722, -13750, -14522, -15036, -15294 };
+
+    private void Say(int element, int ddi, int value, byte from = 0xA0, byte command = 3)
+    {
+        var d = new byte[8];
+        d[0] = (byte)(element << 4 | command); d[1] = (byte)(element >> 4);
+        BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(2), (ushort)ddi); BinaryPrimitives.WriteInt32LittleEndian(d.AsSpan(4), value);
+        _live.Heard(0x0CCB8100u | from, d, true);
+    }
+
+    [Test]
+    public void A_spreaders_pattern_moves_its_sections_with_the_fertiliser()
+    {
+        var p = new Pool(7, "ZA-TS");
+        int root = p.Element(1, "d", 0);
+        p.Element(6, "c", root, (157, 3));
+        var numbers = new List<int>();
+        int n = 2;
+        foreach (var side in new[] { "gauche", "droite" })
+        {
+            int half = p.Element(2, side, root); n++;
+            for (int i = 0; i < 8; i++) { p.Element(4, "s", half); numbers.Add(n++); }
+        }
+        File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "tc", "7")).FullName, "L.ddop"), p.Bytes);
+        void Pattern(int[] x)
+        {
+            for (int i = 0; i < 16; i++) { Say(numbers[i], 134, x[i < 8 ? i : 15 - i]); Say(numbers[i], 135, -16875 + 2250 * i); Say(numbers[i], 67, 2250); }
+        }
+        Pattern(Yara);
+        var s = Service();
+        Run(s, 16);
+        Assert.That((_store.NumSections, _store.ActualToolWidth, _store.Tool.Offset, _store.Tool.WorkingPointFromHitch), Is.EqualTo((16, 36.0, 0.0, 0.0)));
+        Assert.That(SectionShift.Ahead, Has.Length.EqualTo(16));
+        Assert.That((SectionShift.Of(0), SectionShift.Of(7), SectionShift.Of(8), SectionShift.Of(15), SectionShift.Of(16)), Is.EqualTo((-15.132, -20.972, -20.972, -15.132, 0.0)));
+        Assert.That(s.StateJson(), Does.Contain("\"pattern\":{\"near\":15.1,\"far\":21}").And.Contain("\"changed\":false").And.Contain("\"notes\":[]"));
+
+        _store.Tool.WorkingPointFromHitch = 1; // measured by the operator: the pattern still counts from the hitch
+        Pattern(Potash);
+        Say(numbers[0], 134, -999, command: 2); // a request, not a value
+        Say(numbers[0], 134, -999, from: 0x81); // another address
+        _live.Heard(0x18EEFFA0, BitConverter.GetBytes(7UL), true);
+        Pattern(Potash);
+        Run(s, 16, 500);
+        Assert.That((SectionShift.Of(0), SectionShift.Of(7)), Is.EqualTo((-7.093, -14.294)));
+
+        _store.ActiveToolProfileName = "Charrue"; Run(s, 16, 500);
+        Assert.That(SectionShift.Ahead, Is.Null, "another tool in use");
+        _store.ActiveToolProfileName = "ZA-TS"; Run(s, 16, 500);
+        Assert.That(SectionShift.Ahead, Is.Not.Null);
+        Run(s, 0, 12000);
+        Assert.That(SectionShift.Ahead, Is.Null, "the implement is gone");
     }
 
     [Test]

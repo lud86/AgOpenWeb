@@ -16,6 +16,7 @@ using System.Threading;
 using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.Profile;
+using AgOpenWeb.Services.Section;
 
 namespace AgOpenWeb.Services.Isobus;
 
@@ -50,6 +51,8 @@ public sealed partial class IsobusToolService : IDisposable
     private readonly Func<Activity> _activity;
     private readonly Action<Action> _onLoop;
     private readonly string _tcFolder, _file;
+    private readonly LiveGeometry _live;
+    private double[]? _behind; // m behind the hitch, for each of the implement's sections, while it says so
     private readonly Func<long> _now;
     private readonly Dictionary<string, (DateTime Written, Found? Found)> _read = new();
     private readonly List<Known> _known;
@@ -65,11 +68,12 @@ public sealed partial class IsobusToolService : IDisposable
     private Timer? _timer;
 
     public IsobusToolService(IUdpCommunicationService udp, IToolProfileService tools, IConfigurationService config, ConfigurationStore store,
-        Func<Activity> activity, Action<Action> onLoop, string dataFolder, string? tcFolder = null, Func<long>? now = null)
+        Func<Activity> activity, Action<Action> onLoop, string dataFolder, string? tcFolder = null, Func<long>? now = null, LiveGeometry? live = null)
     {
         _udp = udp; _tools = tools; _config = config; _store = store; _activity = activity; _onLoop = onLoop;
         _tcFolder = tcFolder ?? TaskControllerFolder();
         _file = Path.Combine(dataFolder, FileName);
+        _live = live ?? LiveGeometry.Shared;
         _now = now ?? (() => Environment.TickCount64);
         _known = ReadKnown();
         _udp.DataReceived += OnData;
@@ -82,6 +86,7 @@ public sealed partial class IsobusToolService : IDisposable
         _timer?.Dispose();
         _udp.DataReceived -= OnData;
         IsobusSectionMap.Set(null);
+        SectionShift.Set(null);
     }
 
     /// <summary>AOG-TaskController's own folder on this computer (its Settings::get_base_config_dir).</summary>
@@ -158,13 +163,16 @@ public sealed partial class IsobusToolService : IDisposable
                 _found = Find(_count);
                 _missing = _found == null;
                 // Its description has no width: wait for the one the task controller says, a moment later.
-                if (_found != null && NoWidth(_found))
+                if (_found != null && Live(_found.Pool) is { } live) _found = live;
+                else if (_found != null && NoWidth(_found))
                 {
                     if (SaidWidth() is { } said) _found = _found with { Layout = ImplementLayout.From(_found.Pool, said) };
                     else if (now - _since < WidthMs) _found = null;
                 }
                 if (_found != null) { _activeThen = _store.ActiveToolProfileName; _settled = false; }
             }
+            // Another width set in the implement since: a changed description, offered like any other.
+            else if (_found != null && Live(_found.Pool) is { } now2 && now2.Layout.Stamp != _found.Layout.Stamp) _found = now2;
             if (_found != null && !_settled && !_applying)
             {
                 var active = _store.ActiveToolProfileName;
@@ -175,8 +183,34 @@ public sealed partial class IsobusToolService : IDisposable
             // Only for a task controller that asks for every section of the implement: it can group those that lie
             // over each other itself (groupOverlappingSections), and then its count is the tool's.
             IsobusSectionMap.Set(InUse() && _count == _found!.Pool.SectionCount ? _found.Layout.Map : null);
+            SectionShift.Set(Shift());
         }
         if (work != null) _onLoop(work);
+    }
+
+    // The implement with the widths and places it says while connected, once it said them all. Its distance behind the
+    // tractor isn't the tool's: a spreader's is where the fertiliser lands (Shift).
+    private Found? Live(ImplementPool pool)
+    {
+        if (_live.Of(pool) is not { } said || said.Booms.Any(b => b.Sections.Any(s => s.Y == null || s.Width == null))) return null;
+        var fixedX = said with { Booms = said.Booms.Zip(pool.Booms, (s, p) => s with { Sections = s.Sections.Zip(p.Sections, (a, b) => a with { X = b.X }).ToList() }).ToList(), ConnectorX = pool.ConnectorX };
+        return new Found(pool, ImplementLayout.From(fixedX));
+    }
+
+    // Where each section works, ahead of the tool in use, from what the implement says now (another fertiliser moves it).
+    private double[]? Shift()
+    {
+        _behind = null;
+        if (_found == null || _live.Of(_found.Pool) is not { } live) return null;
+        double hitch = live.ConnectorX ?? 0;
+        _behind = live.Booms.SelectMany(b => b.Sections).Select(s => (hitch - s.X!.Value) / 1000).ToArray();
+        // Strips cut out of several rows lie in one line: which row's place would be the strip's isn't known.
+        if (!InUse() || _found.Layout.Map != null || _behind.Length != _store.NumSections) return null;
+        var t = _store.Tool;
+        double tool = t.IsToolTrailing || t.IsToolTBT ? t.TrailingHitchLength + t.TrailingToolToPivotLength
+            : t.IsToolFrontFixed ? -t.WorkingPointFromHitch : t.WorkingPointFromHitch;
+        var ahead = _behind.Select(b => Math.Round(tool - b, 3)).ToArray();
+        return ahead.All(a => Math.Abs(a) < 0.05) ? null : ahead;
     }
 
     private static bool NoWidth(Found f) => f.Layout.Notes.Contains(ImplementLayout.NoteWidth);
@@ -184,7 +218,7 @@ public sealed partial class IsobusToolService : IDisposable
     // Without a width there is nothing to compare: the tool keeps what it has.
     private static bool Changed(Known? known, Found f) => known != null && !NoWidth(f) && known.Stamp != f.Layout.Stamp;
 
-    private void Forget() { _found = null; _missing = false; _count = -1; _settled = false; }
+    private void Forget() { _found = null; _behind = null; _missing = false; _count = -1; _settled = false; }
 
     // The tool in use is this implement's, with the sections its description gives.
     private bool InUse() => _found != null && KnownOf(_found) is { } k && k.Profile == _store.ActiveToolProfileName
@@ -361,7 +395,13 @@ public sealed partial class IsobusToolService : IDisposable
                 w.WriteNumber("width", Math.Round(f.Layout.Width, 2));
                 w.WriteNumber("sections", f.Layout.Widths.Count);
                 w.WriteString("mount", f.Layout.Mount);
-                w.WriteStartArray("notes"); foreach (var n in f.Layout.Notes) w.WriteStringValue(n); w.WriteEndArray();
+                // A curved pattern, and where the sections are drawn on the map (ahead of the tool).
+                if (_behind is { } behind && behind.Max() - behind.Min() > 0.05)
+                {
+                    w.WriteStartObject("pattern"); w.WriteNumber("near", Math.Round(behind.Min(), 1)); w.WriteNumber("far", Math.Round(behind.Max(), 1)); w.WriteEndObject();
+                }
+                if (SectionShift.Ahead is { } ahead) { w.WriteStartArray("ahead"); foreach (var a in ahead) w.WriteNumberValue(a); w.WriteEndArray(); }
+                w.WriteStartArray("notes"); foreach (var n in f.Layout.Notes) if (n != ImplementLayout.NoteLength || _behind == null) w.WriteStringValue(n); w.WriteEndArray();
                 w.WriteStartArray("booms");
                 foreach (var b in f.Pool.Booms.Where(b => b.Sections.Count > 0))
                 {
