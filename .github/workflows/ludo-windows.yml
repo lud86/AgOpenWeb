@@ -1,7 +1,7 @@
-name: AgOpenWeb VT (Windows)
+name: AgOpenWeb VT (Windows et Android)
 
 # Fork lud86. Chaque nuit : prend le develop officiel, y ajoute les modifications de cette
-# branche, compile la version Windows et publie le zip dans les Releases.
+# branche, compile les versions Windows (zip) et Android (APK) et les publie dans les Releases.
 # Rien n'est poussé sur la branche. En cas de conflit avec l'officiel, la compilation
 # s'arrête et la dernière Release reste disponible.
 # Les autres workflows de l'officiel sont retirés de cette branche pour ne pas tourner ici.
@@ -27,6 +27,9 @@ env:
 
 jobs:
   windows:
+    outputs:
+      build: ${{ steps.merge.outputs.build }}
+      tag: ${{ steps.merge.outputs.tag }}
     runs-on: ubuntu-latest   # package.sh compile pour Windows depuis Linux
     steps:
       - uses: actions/checkout@v4
@@ -141,4 +144,83 @@ jobs:
           gh release create "$TAG" dist/agopenweb-win-x64.zip \
             --target "$GITHUB_SHA" --latest \
             --title "AgOpenWeb + VT, officiel du $DATE ($TAG)" \
-            --notes "Version officielle [\`${OFFICIAL::7}\`](https://github.com/AgOpenGPS-Official/AgOpenWeb/commit/$OFFICIAL) du $DATE, avec le terminal VT activé. Extraire le zip, puis lancer AgOpenWeb.Desktop.exe."
+            --notes "Version officielle [\`${OFFICIAL::7}\`](https://github.com/AgOpenGPS-Official/AgOpenWeb/commit/$OFFICIAL) du $DATE, avec le terminal VT activé. Windows : extraire le zip, puis lancer AgOpenWeb.Desktop.exe. Android : installer l'APK, qui arrive quelques minutes après le zip (sans AOG-TaskController, qui n'existe pas pour Android)."
+
+  # L'APK. Un échec ici n'empêche pas la version Windows.
+  android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ajouter la dernière version officielle
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git fetch --no-tags "$UPSTREAM" develop
+          if ! git merge --no-edit FETCH_HEAD; then
+            git diff --name-only --diff-filter=U -- .github/workflows | grep -v ludo-windows.yml | xargs -r git rm -q --
+            LEFT=$(git diff --name-only --diff-filter=U)
+            [ -z "$LEFT" ] || { echo "::error::Conflit avec la version officielle : $LEFT"; exit 1; }
+            git commit --no-edit
+          fi
+
+      - uses: ./.github/actions/sharpisoterm-cache
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'microsoft'
+          java-version: '17'
+
+      - name: Installer les outils Android de .NET
+        run: |
+          V=$(python3 -c "import json;print(json.load(open('global.json'))['sdk']['version'])")
+          for i in 1 2 3; do dotnet workload install android --version "$V" && exit 0; sleep 10; done; exit 1
+
+      # Une clé fixe (secrets ANDROID_KEYSTORE_BASE64 et ANDROID_KEYSTORE_PASSWORD, alias agopenweb) permet
+      # d'installer une version par-dessus l'autre. Sans elle, chaque APK a une clé d'essai différente.
+      - name: Compiler l'APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          ARGS=(publish Platforms/AgOpenWeb.Android/AgOpenWeb.Android.csproj -c Release -f net10.0-android -o publish/android "-p:ApplicationVersion=$GITHUB_RUN_NUMBER")
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/cle.keystore"
+            keytool -list -keystore "$RUNNER_TEMP/cle.keystore" -storepass:env KS_PASS -alias agopenweb > /dev/null || { echo "::error::Clé Android illisible : mot de passe ou alias."; exit 1; }
+            ARGS+=(-p:AndroidKeyStore=true "-p:AndroidSigningKeyStore=$RUNNER_TEMP/cle.keystore" -p:AndroidSigningKeyAlias=agopenweb
+                   -p:AndroidSigningStorePass=env:KS_PASS -p:AndroidSigningKeyPass=env:KS_PASS)
+          else
+            echo "::warning::Pas de clé Android fixe : une mise à jour demandera de désinstaller l'ancienne version."
+          fi
+          dotnet "${ARGS[@]}"
+          mkdir -p dist; cp "$(find publish/android -name '*-Signed.apk' | head -1)" dist/agopenweb-android.apk; ls -l dist
+
+      - name: Essayer l'APK dans un appareil simulé
+        run: |
+          pip install -q playwright --break-system-packages
+          Tests/ludo/essai_android.sh dist/agopenweb-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agopenweb-android
+          path: dist/agopenweb-android.apk
+
+  publier-android:
+    needs: [windows, android]
+    if: github.ref == 'refs/heads/ludo/vt' && needs.windows.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: agopenweb-android
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.windows.outputs.tag }}" agopenweb-android.apk --clobber -R "$GITHUB_REPOSITORY"
