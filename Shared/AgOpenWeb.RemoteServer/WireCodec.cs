@@ -96,6 +96,16 @@ public static class WireCodec
         return frame;
     }
 
+    /// <summary>The rate map's state (lud86 fork), as JSON: RateMapService.StateJson. Number 200, clear of upstream's.</summary>
+    public static byte[] EncodeRateMap(string json)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write((byte)200);
+        WriteStr(w, json);
+        return ms.ToArray();
+    }
+
     public static byte[] EncodeToast(string message)
     {
         using var ms = new MemoryStream();

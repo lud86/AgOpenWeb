@@ -733,6 +733,9 @@ public static partial class RemoteServerWiring
                                 case "app.setLanguage":
                                     if (vm.SetLanguageCommand?.CanExecute(arg) == true) vm.SetLanguageCommand.Execute(arg);
                                     return;
+                                case var rate when rate.StartsWith("ratemap.", StringComparison.Ordinal):
+                                    RateMapRemote.Command(rate, arg);
+                                    return;
                                 // The data folder (lud86 fork): disk work, so not on this loop.
                                 case "app.folder.browse":
                                     System.Threading.Tasks.Task.Run(() => AgOpenWeb.Services.DataFolderChoice.Browse(arg));
@@ -1064,6 +1067,8 @@ public static partial class RemoteServerWiring
                             ? new AgOpenWeb.RemoteServer.IsobusDto(st.SectionControlEnabled, st.SectionCount, st.ClientCount, st.ReportedSections)
                             : null;
                     };
+
+                    RateMapRemote.Start(server, services); // prescription map (lud86 fork)
 
                     // GPS source (#157): the incoming sentence for the GPS detail card, and
                     // "Dual GPS on but no dual heading" while real GPS is live ($PANDA with

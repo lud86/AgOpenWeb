@@ -502,6 +502,7 @@ const transport = RemoteTransport.create({
   onHardwareMessage(text, seconds, warning) { showHardwareMessage(text, seconds, warning); },
   onDrivePick(fields) { showDrivePick(fields); },
   onVt(m, t) { Vt.message(m, t); },
+  onRateMap(s) { RateMap.state(s); }, // js/rate-map.js
   onVtImage(id, w, h, rgba) { Vt.image(id, w, h, rgba); },
   // Round-trip link probe reply: token is the performance.now() we sent in diag.ping, so
   // RTT = now − token measures the pure server↔client link (one client clock, no skew).

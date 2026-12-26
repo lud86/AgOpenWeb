@@ -552,6 +552,9 @@ window.RemoteTransport = {
           handlers.onVtImage && handlers.onVtImage(id, w, h, new Uint8Array(buffer.slice(o, o + w * h * 4)));
           break;
         }
+        case 200: // rate map (lud86 fork)
+          handlers.onRateMap && handlers.onRateMap(JSON.parse(str()));
+          break;
         case TYPE.TOAST: {
           // One-shot refusal/failure notification (#109).
           handlers.onToast && handlers.onToast(str());

@@ -80,7 +80,7 @@ jobs:
       - name: Tester les modifications du fork
         if: steps.merge.outputs.build == 'true'
         run: |
-          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService"
+          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService|RateMapTests"
           dotnet test Tests/AgOpenWeb.RemoteServer.Tests/ -p:DesktopOnly=true
 
       - name: Essayer le choix de dossier dans l'application
@@ -90,6 +90,21 @@ jobs:
           dotnet publish Platforms/AgOpenWeb.Desktop/AgOpenWeb.Desktop.csproj -c Release -r linux-x64 --self-contained true -p:DesktopOnly=true -p:PublishTrimmed=false -o "$RUNNER_TEMP/app"
           mkdir -p "$RUNNER_TEMP/essai"
           python3 Tests/ludo/essai_dossier.py "$RUNNER_TEMP/app" "$RUNNER_TEMP/essai"
+
+      # Avec le vrai AOG-TaskController et un outil virtuel : long, donc seulement sur les branches d'essai.
+      - name: Essayer la modulation avec le Task Controller
+        if: steps.merge.outputs.build == 'true' && github.ref != 'refs/heads/ludo/vt'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" ninja-build p7zip-full >/dev/null
+          sudo modprobe vcan && sudo ip link add vcan0 type vcan && sudo ip link set vcan0 up
+          sudo ip link add aog0 type dummy && sudo ip addr add 192.168.5.10/24 brd 192.168.5.255 dev aog0 && sudo ip link set aog0 up
+          git clone -q --depth 1 -b officiel/isobridge-tc https://github.com/lud86/AOG-TaskController.git "$RUNNER_TEMP/tc"
+          cmake -S "$RUNNER_TEMP/tc" -B "$RUNNER_TEMP/tc/build" -G Ninja -DCMAKE_BUILD_TYPE=Release > "$RUNNER_TEMP/cmake.log" 2>&1 || { tail -40 "$RUNNER_TEMP/cmake.log"; exit 1; }
+          cmake --build "$RUNNER_TEMP/tc/build" --target AOG-TaskController aog_virtual_implement > "$RUNNER_TEMP/build.log" 2>&1 || { tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+          pip install -q pyshp pyproj --break-system-packages
+          mkdir -p "$RUNNER_TEMP/modulation"
+          python3 -u Tests/ludo/essai_modulation.py "$RUNNER_TEMP/app" "$(find "$RUNNER_TEMP/tc/build" -type f -name AOG-TaskController | head -1)" \
+            "$(find "$RUNNER_TEMP/tc/build" -type f -name aog_virtual_implement | head -1)" "$RUNNER_TEMP/modulation"
 
       - name: Compiler pour Windows
         if: steps.merge.outputs.build == 'true'

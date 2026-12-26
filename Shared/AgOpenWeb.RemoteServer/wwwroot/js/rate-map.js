@@ -1,0 +1,270 @@
+// AgOpenWeb
+// Copyright (C) 2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Variable rate from a prescription map (lud86 fork): the button (there while an ISOBUS implement that takes a rate
+// is connected), its page, and the map drawn under the worked area. The host finds and sends the dose
+// (RateMapService). The texts are here, in English and French, and not in i18n/en.json, which upstream regenerates.
+
+const RateMap = (() => {
+  const TEXT = {
+    en: {
+      title: 'Variable rate', tool: 'Implement', map: 'Map', import: 'Import a map…', remove: 'Remove', nomap: 'No map in this field.', openfield: 'Open a field to import its map.',
+      hint: 'Shapefile (.shp + .dbf + .prj together, or a .zip) or GeoJSON', zones: '{n} zones', column: 'Dose column', unit: 'Unit in the map',
+      percent: 'Percentage applied', none: 'Where the map has no value', Last: 'Last dose of the map', Manual: 'Manual dose', Zero: 'Zero (0)',
+      start: 'Start sending the dose', stop: 'Stop', here: 'Dose here', actual: 'Applied', confirm: 'Start variable rate',
+      sure: '{tool}: from {min} to {max} {unit} ({p} % of the map). Where the map has no value: {none}. Check the unit before starting.',
+      removeSure: 'Remove the map from this field?', reading: 'Reading the map…', again: 'Ask again', viewonly: 'View only: another screen has control',
+      where: { map: 'from the map', last: 'no value here: last dose', manual: 'no value here: manual dose', zero: 'no value here: zero', default: 'map not entered yet: the implement’s default dose', gps: 'No GPS position: no dose is sent' },
+      state: { 0: 'The implement uses its own dose', 1: 'Waiting for the implement…', 2: 'The implement follows the map', 3: 'The implement refused the dose', 4: 'Link lost: the implement’s default dose', 5: 'The implement’s default dose', 6: 'The implement keeps its own dose', 7: 'The implement has not handed the dose back' },
+      waiting: 'Waiting for the task controller…',
+      notice: { field: 'Stopped: the field was closed.', gone: 'Stopped: the implement is no longer connected.', other: 'RateController is running: close it, only one program may send the dose.', nomap: 'Import a map first.', notool: 'No implement takes a dose.',
+        unit: 'This unit doesn’t fit the implement.', values: 'This column has no usable dose.', save: 'The map couldn’t be saved in the field’s folder.', unreadable: 'The map saved with this field couldn’t be read: import it again.' },
+      refuse: { format: 'File not recognised: .shp + .dbf + .prj, .zip or GeoJSON.', dbf: 'The .dbf file is missing: pick .shp, .dbf and .prj together.', several: 'Several maps in these files: pick only one.', polygons: 'This map has no zones (polygons).',
+        columns: 'No column of numbers in this map.', empty: 'This map is empty.', projection: 'Coordinate system not recognised. Export the map in WGS84.', coordinates: 'The coordinates don’t match the coordinate system.', damaged: 'Damaged or incomplete file.',
+        toolarge: 'This map is too large.', far: 'This map is more than 5 km from the open field.', nofield: 'Open a field first.', on: 'Stop variable rate first.', save: 'The map couldn’t be saved in the field’s folder.', link: 'The file couldn’t be sent.' },
+    },
+    fr: {
+      title: 'Modulation', tool: 'Outil', map: 'Carte', import: 'Importer une carte…', remove: 'Retirer', nomap: 'Aucune carte dans ce champ.', openfield: 'Ouvre un champ pour importer sa carte.',
+      hint: 'Shapefile (.shp + .dbf + .prj ensemble, ou un .zip) ou GeoJSON', zones: '{n} zones', column: 'Colonne de la dose', unit: 'Unité de la carte',
+      percent: 'Pourcentage appliqué', none: 'Zones sans valeur', Last: 'Dernière dose de la carte', Manual: 'Dose manuelle', Zero: 'Zéro (0)',
+      start: 'Envoyer la dose à l’outil', stop: 'Arrêter', here: 'Dose ici', actual: 'Appliquée', confirm: 'Démarrer la modulation',
+      sure: '{tool} : de {min} à {max} {unit} ({p} % de la carte). Zones sans valeur : {none}. Vérifie bien l’unité avant de démarrer.',
+      removeSure: 'Retirer la carte de ce champ ?', reading: 'Lecture de la carte…', again: 'Redemander', viewonly: 'Lecture seule : un autre écran a la main',
+      where: { map: 'valeur de la carte', last: 'sans valeur ici : dernière dose', manual: 'sans valeur ici : dose manuelle', zero: 'sans valeur ici : zéro', default: 'pas encore entré dans la carte : dose par défaut de l’outil', gps: 'Pas de position GPS : aucune dose envoyée' },
+      state: { 0: 'L’outil utilise sa propre dose', 1: 'En attente de l’outil…', 2: 'L’outil suit la carte', 3: 'L’outil a refusé la dose', 4: 'Liaison perdue : dose par défaut de l’outil', 5: 'Dose par défaut de l’outil', 6: 'L’outil garde sa propre dose', 7: 'L’outil n’a pas rendu la main sur la dose' },
+      waiting: 'En attente du Task Controller…',
+      notice: { field: 'Arrêté : le champ a été fermé.', gone: 'Arrêté : l’outil n’est plus connecté.', other: 'RateController est ouvert : ferme-le, un seul programme peut envoyer la dose.', nomap: 'Importe d’abord une carte.', notool: 'Aucun outil n’accepte de dose.',
+        unit: 'Cette unité ne correspond pas à l’outil.', values: 'Cette colonne ne contient pas de dose utilisable.', save: 'La carte n’a pas pu être enregistrée dans le dossier du champ.', unreadable: 'La carte enregistrée avec ce champ est illisible : importe-la à nouveau.' },
+      refuse: { format: 'Fichier non reconnu : .shp + .dbf + .prj, .zip ou GeoJSON.', dbf: 'Le fichier .dbf manque : choisis .shp, .dbf et .prj ensemble.', several: 'Plusieurs cartes dans ces fichiers : choisis-en une seule.', polygons: 'Cette carte ne contient pas de zones (polygones).',
+        columns: 'Aucune colonne de chiffres dans cette carte.', empty: 'Cette carte est vide.', projection: 'Système de coordonnées non reconnu. Exporte la carte en WGS84.', coordinates: 'Les coordonnées ne correspondent pas au système indiqué.', damaged: 'Fichier abîmé ou incomplet.',
+        toolarge: 'Cette carte est trop grande.', far: 'Cette carte est à plus de 5 km du champ ouvert.', nofield: 'Ouvre d’abord un champ.', on: 'Arrête d’abord la modulation.', save: 'La carte n’a pas pu être enregistrée dans le dossier du champ.', link: 'Le fichier n’a pas pu être envoyé.' },
+    },
+  };
+  // Low to high; colours that stay apart on day and night maps and under the green of the worked area.
+  const COLORS = ['#d73027', '#fc8d59', '#fee08b', '#d9ef8b', '#67a9cf', '#2166ac', '#5e3c99'];
+  const T = () => TEXT[String(I18n.language).startsWith('fr') ? 'fr' : 'en'];
+  const fill = (t, v) => t.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? '');
+  const num = v => v == null ? '–' : (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 100) / 100).toLocaleString(String(I18n.language).startsWith('fr') ? 'fr' : 'en');
+  const send = (cmd, arg) => transport.send('ratemap.' + cmd + (arg === undefined ? '' : '|' + arg));
+
+  let s = null, zones = null, zonesVersion = -1, classes = [];
+  let image = null, imageBox = null, imageFor = null;
+  let message = '', built = '';
+
+  // ---- The map under the worked area ----
+
+  // Up to seven values: a colour each. More: seven equal steps.
+  function classify() {
+    const values = [...new Set(zones.map(z => z.v).filter(v => v !== null))].sort((a, b) => a - b);
+    if (!values.length) { classes = []; return; }
+    const pick = (i, n) => COLORS[n === 1 ? 3 : Math.round(i * (COLORS.length - 1) / (n - 1))];
+    if (values.length <= COLORS.length) { classes = values.map((v, i) => ({ min: v, max: v, color: pick(i, values.length) })); return; }
+    const lo = values[0], step = (values[values.length - 1] - lo) / COLORS.length;
+    classes = COLORS.map((color, i) => ({ min: lo + i * step, max: lo + (i + 1) * step, color }));
+  }
+  const colorOf = v => v === null ? null : (classes.find(c => v <= c.max + 1e-9) || classes[classes.length - 1]).color;
+
+  async function load(version) {
+    zonesVersion = version;
+    try {
+      const got = await (await fetch('/ratemap.json?v=' + version)).json();
+      if (version !== zonesVersion) return;
+      zones = got.length ? got : null;
+    } catch (_) { zones = null; }
+    if (zones) classify(); else classes = [];
+    paint();
+    built = ''; render();
+  }
+
+  // Painted once into a picture placed on the ground, so the number of zones costs nothing per frame.
+  function paint() {
+    image = null; imageBox = null;
+    if (!zones) return;
+    let e0 = Infinity, n0 = Infinity, e1 = -Infinity, n1 = -Infinity;
+    for (const z of zones) for (const r of z.r) for (let i = 0; i < r.length; i += 2) {
+      e0 = Math.min(e0, r[i]); e1 = Math.max(e1, r[i]); n0 = Math.min(n0, r[i + 1]); n1 = Math.max(n1, r[i + 1]);
+    }
+    const w = e1 - e0, h = n1 - n0;
+    if (!(w > 0 && h > 0)) return;
+    const k = Math.min(8, 2048 / Math.max(w, h));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+    const ctx = cv.getContext('2d'), kx = cv.width / w, ky = cv.height / h;
+    ctx.globalAlpha = 0.6; ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    for (const z of zones) {
+      ctx.beginPath();
+      for (const r of z.r) {
+        for (let i = 0; i < r.length; i += 2) ctx[i ? 'lineTo' : 'moveTo']((r[i] - e0) * kx, (n1 - r[i + 1]) * ky);
+        ctx.closePath();
+      }
+      const c = colorOf(z.v);
+      if (c) { ctx.fillStyle = c; ctx.fill('evenodd'); }
+      if (zones.length <= 3000) ctx.stroke();
+    }
+    image = cv; imageBox = { e0, n0, e1, n1 };
+  }
+  let sk = null;
+  function draw(canvas) {
+    if (imageFor !== image) { if (sk) sk.delete(); sk = image ? CK.MakeImageFromCanvasImageSource(image) : null; imageFor = image; }
+    if (sk) drawImageWorldSk(canvas, sk, imageBox.e0, imageBox.n0, imageBox.e1, imageBox.n1, CK.FilterMode.Linear);
+  }
+
+  // ---- The button ----
+
+  const btn = document.getElementById('rn-ratemap');
+  btn.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    if (panel.classList.contains('open')) lnCloseAll(); else { message = ''; built = ''; lnOpen('ratemap', null, render); }
+  });
+  function renderButton() {
+    btn.style.display = s && s.tool ? '' : 'none';
+    if (!s || !s.tool) return;
+    btn.title = T().title;
+    const chosen = s.elements.find(x => x.chosen), good = s.on && chosen && chosen.ours && chosen.state === 2 && s.where !== 'gps';
+    btn.style.background = !s.on ? '' : good ? '#1f8f3f' : '#b35c00';
+    btn.style.color = s.on ? '#fff' : '';
+    btn.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 12l5-2v8l-5 2z" fill="#d73027"/><path d="M10 4l5 2v7l-5-2z" fill="#fee08b"/><path d="M16 12l4-2v8l-4 2z" fill="#2166ac"/></svg><span class="rn-sub" style="color:inherit"></span>';
+    btn.lastChild.textContent = s.on && s.dose !== undefined ? num(s.dose) : 'TC';
+  }
+
+  // ---- The page ----
+
+  const panel = document.createElement('div');
+  panel.id = 'ratemap'; panel.className = 'ln-panel'; panel.setAttribute('translate', 'no'); panel.style.width = '430px';
+  document.getElementById('appsettings').after(panel);
+  panel.addEventListener('pointerdown', e => e.stopPropagation());
+  LN_NAV_PANELS.push('ratemap');
+  const picker = document.createElement('input');
+  picker.type = 'file'; picker.multiple = true; picker.id = 'rm-file'; picker.style.display = 'none';
+  picker.accept = '.shp,.dbf,.prj,.zip,.geojson,.json';
+  document.body.appendChild(picker);
+  picker.addEventListener('change', () => { const files = [...picker.files]; picker.value = ''; if (files.length) importFiles(files); });
+
+  async function importFiles(files) {
+    message = T().reading; built = ''; render();
+    let reply = 'link';
+    try {
+      const parts = [], u32 = n => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
+      for (const f of files) { const name = new TextEncoder().encode(f.name); parts.push(u32(name.length), name, u32(f.size), f); }
+      const res = await fetch('/ratemap/import?' + new URLSearchParams({ client: myClientId || '' }), { method: 'POST', body: new Blob(parts) });
+      reply = res.ok ? await res.text() : res.status === 403 ? 'viewonly' : res.status === 413 ? 'toolarge' : 'link';
+    } catch (_) { /* the link: said below */ }
+    message = reply === '' ? '' : reply === 'viewonly' ? T().viewonly : T().refuse[reply] || reply;
+    built = ''; render();
+  }
+
+  const el = (tag, cls, text) => { const d = document.createElement(tag); if (cls) d.className = cls; if (text !== undefined) d.textContent = text; return d; };
+  function button(text, fn, active, off) {
+    const b = el('button', 'lang-btn' + (active ? ' active' : ''), text);
+    b.style.cssText = 'min-height:44px;height:auto;flex:1;padding:4px 8px'; b.disabled = !!off; if (off) b.style.opacity = 0.45;
+    b.addEventListener('click', e => { e.stopPropagation(); if (iHoldControl) fn(); else { message = T().viewonly; built = ''; render(); } });
+    return b;
+  }
+  function row(...items) { const r = el('div'); r.style.cssText = 'display:flex;gap:6px;align-items:center;margin-top:4px'; r.append(...items); panel.appendChild(r); return r; }
+  const label = t => { const l = el('div', 'cfg-label', t); l.style.marginTop = '10px'; panel.appendChild(l); };
+  function select(options, value, fn, off) {
+    const x = el('select', 'cfg-sel'); x.style.cssText = 'flex:1;height:44px;min-width:0'; x.disabled = !!off || !iHoldControl;
+    for (const [v, t] of options) { const o = el('option', '', t); o.value = v; x.appendChild(o); }
+    x.value = value; x.addEventListener('change', () => fn(x.value)); return x;
+  }
+  function numberBox(id, value, fn) {
+    const i = el('input', 'cfg-num'); i.id = id; i.type = 'text'; i.inputMode = 'decimal'; i.dataset.numField = '1'; i.style.cssText = 'height:44px;width:90px;text-align:center';
+    i.value = value; i.readOnly = !iHoldControl;
+    i.addEventListener('change', () => { if (i.value.trim() !== '') fn(i.value.trim()); built = ''; });
+    i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); });
+    return i;
+  }
+
+  // The parts that change while driving are updated in place; the rest is rebuilt only when it differs,
+  // and never under a box being typed in.
+  function render() {
+    if (!s || !panel.classList.contains('open')) return;
+    const t = T(), typing = panel.contains(document.activeElement) && ['INPUT', 'SELECT'].includes(document.activeElement.tagName);
+    const { dose, actual, where, elements, ...rest } = s;
+    const key = JSON.stringify([rest, elements.map(e => [e.key, e.name, e.tool, e.chosen]), message, I18n.language, iHoldControl, classes.length]);
+    if (key !== built && !typing) { built = key; build(t); }
+    live(t);
+  }
+  function live(t) {
+    const d = document.getElementById('rm-dose'); if (!d) return;
+    const chosen = s.elements.find(e => e.chosen);
+    d.textContent = s.dose === undefined ? '–' : num(s.dose) + ' ' + s.unit;
+    document.getElementById('rm-where').textContent = t.where[s.where] || '';
+    document.getElementById('rm-actual').textContent = s.actual === undefined ? '' : t.actual + ' : ' + num(s.actual) + ' ' + s.unit;
+    const st = document.getElementById('rm-state');
+    st.textContent = !s.on ? '' : !chosen || !chosen.ours ? t.waiting : t.state[chosen.state] || '';
+    st.style.color = chosen && chosen.ours && chosen.state === 2 ? '#39c46a' : '#ffb347';
+    document.getElementById('rm-again').style.display = s.on && chosen && [3, 7].includes(chosen.state) ? '' : 'none';
+  }
+  function build(t) {
+    const scroll = panel.scrollTop;
+    panel.innerHTML = '';
+    const head = el('div', 'ln-hdr'); const x = el('button', 'ln-x', '✕');
+    x.addEventListener('pointerdown', e => { e.stopPropagation(); lnCloseAll(); });
+    head.append(el('span', 'ln-hdr-title', t.title), x); panel.appendChild(head);
+    const say = (text, color) => { const m = el('div', 'as-dirpath', text); m.style.cssText = 'margin-top:6px;font-size:13px;word-break:normal;color:' + color; panel.appendChild(m); };
+    if (s.other) say(t.notice.other, '#ff7a6b');
+    else if (s.notice) say(t.notice[s.notice] || s.notice, '#ff7a6b');
+    if (message) say(message, message === t.reading ? 'var(--text-2)' : '#ff7a6b');
+
+    label(t.tool);
+    const names = s.elements.map(e => [e.key, [e.tool, e.name].filter(Boolean).join(' – ') || e.key]);
+    const chosen = s.elements.find(e => e.chosen);
+    row(select(names, chosen ? chosen.key : '', v => send('element', v), s.on));
+
+    label(t.map);
+    if (!s.field) { say(t.openfield, 'var(--text-2)'); return; }
+    if (s.map) say(s.map.name + ' (' + fill(t.zones, { n: s.map.zones }) + ')', 'var(--text)');
+    else say(t.nomap, 'var(--text-2)');
+    const io = [button(t.import, () => picker.click(), false, s.on)];
+    if (s.map) { const b = button(t.remove, () => showConfirm(t.title, t.removeSure, () => send('remove')), false, s.on); b.style.flex = '0 0 100px'; io.push(b); }
+    row(...io);
+    if (!s.map) { say(t.hint, 'var(--text-dim)'); panel.scrollTop = scroll; return; }
+
+    const a = el('div'), b = el('div'); a.style.flex = b.style.flex = '1'; a.style.minWidth = b.style.minWidth = '0';
+    a.append(el('div', 'cfg-label', t.column), select(s.map.columns.map((c, i) => [String(i), c]), String(s.map.column), v => send('column', v), s.on));
+    b.append(el('div', 'cfg-label', t.unit), select(s.units.map(u => [u, u]), s.unit, v => send('unit', v), s.on));
+    for (const q of [a, b]) q.lastChild.style.width = '100%';
+    row(a, b).style.marginTop = '10px';
+
+    const legend = el('div'); legend.id = 'rm-legend'; legend.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font:600 12px system-ui,sans-serif;color:var(--text-2)';
+    for (const c of classes) {
+      const i = el('span'), dot = el('i'); dot.style.cssText = 'display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:4px;background:' + c.color;
+      i.append(dot, c.min === c.max ? num(c.min) : num(c.min) + ' – ' + num(c.max)); legend.appendChild(i);
+    }
+    panel.appendChild(legend);
+
+    label(t.percent);
+    const step = d => () => send('percent', Math.max(0, Math.min(200, s.percent + d)));
+    const pc = el('span', '', '%'); pc.style.color = 'var(--text)';
+    row(button('−5', step(-5)), button('−1', step(-1)), numberBox('rm-percent', s.percent, v => send('percent', v)), pc, button('+1', step(1)), button('+5', step(5)));
+
+    label(t.none);
+    row(...['Last', 'Manual', 'Zero'].map(m => button(t[m], () => send('noValue', m), s.noValue === m)));
+    if (s.noValue === 'Manual') { const u = el('span', '', s.unit); u.style.color = 'var(--text)'; row(numberBox('rm-manual', s.manual, v => send('manual', v)), u); }
+
+    const box = el('div'); box.style.cssText = 'margin-top:12px;padding:10px;border:1px solid var(--border);border-radius:8px;color:var(--text)';
+    box.innerHTML = '<div class="cfg-label"></div><div id="rm-dose" style="font:700 26px system-ui,sans-serif"></div><div id="rm-where" style="font:500 13px system-ui,sans-serif"></div><div id="rm-actual" style="font:600 14px system-ui,sans-serif;margin-top:4px"></div><div id="rm-state" style="font:600 13px system-ui,sans-serif;margin-top:4px"></div>';
+    box.firstChild.textContent = t.here;
+    const again = button(t.again, () => send('ask')); again.id = 'rm-again'; again.style.marginTop = '6px'; box.appendChild(again);
+    panel.appendChild(box);
+
+    const go = s.on ? button(t.stop, () => send('off'))
+      : button(t.start, () => {
+        const p = s.percent / 100;
+        showConfirm(t.confirm, fill(t.sure, { tool: chosen ? names.find(n => n[0] === chosen.key)[1] : '', min: num(s.map.min * p), max: num(s.map.max * p), unit: s.unit, p: s.percent,
+          none: s.noValue === 'Manual' ? num(s.manual) + ' ' + s.unit : t[s.noValue].toLowerCase() }), () => send('on'));
+      }, false, s.other || !chosen || s.map.min === undefined);
+    go.id = 'rm-go'; go.style.cssText += ';min-height:52px;font-size:15px;color:#fff;background:' + (s.on ? '#b3261e' : '#1f8f3f');
+    row(go).style.marginTop = '10px';
+    panel.scrollTop = scroll;
+  }
+
+  function state(next) {
+    s = next;
+    if (s.version !== zonesVersion) load(s.version);
+    renderButton(); render();
+  }
+  return { state, draw };
+})();

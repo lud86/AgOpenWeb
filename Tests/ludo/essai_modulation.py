@@ -1,0 +1,103 @@
+# AgOpenWeb
+# Copyright (C) 2026 AgOpenWeb Contributors
+# SPDX-License-Identifier: Apache-2.0
+# Essai complet de la modulation : AgOpenWeb + le vrai AOG-TaskController + un outil ISOBUS virtuel sur vcan0.
+# usage : essai_modulation.py <dossier AgOpenWeb> <AOG-TaskController> <aog_virtual_implement> <dossier de travail>
+import base64, json, os, pathlib, socket, struct, subprocess, sys, threading, time, urllib.request
+import shapefile
+from pyproj import CRS, Transformer
+from playwright.sync_api import sync_playwright
+app, tc, tool, work = (pathlib.Path(a).resolve() for a in sys.argv[1:5])
+data = work/'data'; imp = data/'AgOpenWeb'/'Import'; imp.mkdir(parents=True)
+conf = work/'conf'/'AOG-TaskController'; conf.mkdir(parents=True)
+(conf/'settings.json').write_text(json.dumps({'subnet': [192, 168, 5], 'tecuEnabled': False, 'vtEnabled': False}))
+L93 = Transformer.from_crs(2154, 4326, always_xy=True); X, Y = 540000, 6570000
+def at(e, n): return L93.transform(X + e, Y + n)
+ring = ' '.join('%.9f,%.9f,0' % at(e, n) for e, n in ((0, 0), (400, 0), (400, 200), (0, 200), (0, 0)))
+(imp/'Essai.kml').write_text(f'<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>Essai</name><Polygon><outerBoundaryIs><LinearRing><coordinates>{ring}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>')
+carte = work/'carte'
+with shapefile.Writer(str(carte)) as w:
+    w.field('ID', 'N', 5); w.field('DOSE', 'N', 10, 2)
+    for i, d in enumerate((80, 120.5, None)):
+        w.poly([[(X+100*i, Y), (X+100*i, Y+200), (X+100*i+100, Y+200), (X+100*i+100, Y), (X+100*i, Y)]]); w.record(i, d)
+carte.with_suffix('.prj').write_text(CRS.from_epsg(2154).to_wkt('WKT1_ESRI'))
+
+# Ce qui passe vraiment sur le bus : les consignes DDI 6 du TC (donnée de processus, commande « valeur »).
+bus = []
+def ecoute():
+    s = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW); s.bind(('vcan0',))
+    while True:
+        i, n, d = struct.unpack('<IB3x8s', s.recv(16)); i &= 0x1FFFFFFF
+        if (i >> 16) & 0xFF == 0xCB and d[0] & 0xF in (3, 10):
+            ddi, v = struct.unpack('<Hi', d[2:8])
+            if ddi in (6, 158): bus.append((time.time(), ddi, v))
+threading.Thread(target=ecoute, daemon=True).start()
+def run(name, args, **env): return subprocess.Popen([str(a) for a in args], cwd=work, env={**os.environ, **env}, stdout=open(work/(name+'.log'), 'w'), stderr=subprocess.STDOUT)
+ps = [run('app', [app/'AgOpenWeb.Desktop', '--headless'], AGOPENWEB_DATA=str(data)),
+      run('tc', [tc, '--can_adapter=socketcan', '--can_channel=vcan0'], XDG_CONFIG_HOME=str(work/'conf'))]
+def shot(page, name):
+    page.screenshot(path=str(work/(name+'.jpg')), type='jpeg', quality=55)
+    b = base64.b64encode((work/(name+'.jpg')).read_bytes()).decode()
+    for i in range(0, len(b), 4000): print(f'IMG {name} {b[i:i+4000]}')
+def dernier(ddi): return next((v for t, d, v in reversed(bus) if d == ddi), None)
+def attendre(quoi, test, s=25):
+    fin = time.time() + s
+    while time.time() < fin:
+        if test(): print('OK  ', quoi); return
+        page.wait_for_timeout(200)
+    print('ÉCHEC', quoi, '| état', page.evaluate('window.__rm'), '| bus', bus[-6:]); shot(page, 'echec')
+    raise SystemExit(1)
+try:
+    for _ in range(60):
+        try: urllib.request.urlopen('http://localhost:5174', timeout=2); break
+        except OSError: time.sleep(1)
+    with sync_playwright() as pw:
+        page = pw.chromium.launch(channel='chrome', args=['--enable-unsafe-swiftshader']).new_page(viewport={'width': 1280, 'height': 800})
+        page.on('pageerror', lambda e: print('ERREUR PAGE', e)); page.on('console', lambda m: m.type == 'error' and print('CONSOLE', m.text))
+        page.goto('http://localhost:5174')
+        page.wait_for_function('typeof iHoldControl !== "undefined" && iHoldControl === true && appInfo && config', timeout=60000)
+        page.evaluate("const d=RateMap.state; RateMap.state=x=>{window.__rm=JSON.stringify(x); d(x)}")
+        send = lambda c: page.evaluate('c=>transport.send(c)', c)
+        st = lambda: json.loads(page.evaluate('window.__rm||"{}"'))
+        send('app.setLanguage|fr')
+        def aller(e, n): lon, lat = at(e, n); send(f'sim.setCoords|{lat:.9f},{lon:.9f}')
+        aller(50, 100); send('import.scan'); page.wait_for_timeout(1000); send('field.fromKml|Essai.kml\tEssai')
+        attendre('champ ouvert', lambda: st().get('field'))
+        attendre('le TC est entendu', lambda: page.evaluate('!!(statusBar && statusBar.isobus)'), 40)
+        assert not page.locator('#rn-ratemap').is_visible(), 'bouton visible sans outil'; print('OK   pas de bouton sans outil')
+        ps.append(run('outil', [tool, '--can_adapter=socketcan', '--can_channel=vcan0', '--preset=fronttank']))
+        attendre('le bouton apparaît avec l’outil', lambda: page.locator('#rn-ratemap').is_visible(), 60)
+        page.locator('#rn-ratemap').click(); page.wait_for_selector('#ratemap.open')
+        page.set_input_files('#rm-file', [str(carte.with_suffix(x)) for x in ('.shp',)])
+        attendre('refus sans .dbf', lambda: 'dbf' in page.locator('#ratemap').inner_text())
+        page.set_input_files('#rm-file', [str(carte.with_suffix(x)) for x in ('.shp', '.dbf', '.prj')])
+        attendre('carte importée', lambda: st().get('map', {}).get('zones') == 3)
+        assert st()['map']['columns'][st()['map']['column']] == 'DOSE' and st()['unit'] == 'kg/ha'
+        page.wait_for_timeout(1500); shot(page, 'page')
+        assert not [b for b in bus if b[1] == 6], 'une dose est partie avant le démarrage'; print('OK   rien n’est envoyé avant le démarrage')
+        page.locator('#rm-go').click(); page.wait_for_selector('#dlg-confirm.open'); print('confirmation :', page.locator('#dlgc-msg').inner_text()); shot(page, 'confirmation')
+        page.locator('#dlg-confirm button').last.click()
+        attendre('80 kg/ha sur le bus', lambda: dernier(6) == 8000)
+        attendre('l’outil suit', lambda: any(e['state'] == 2 for e in st()['elements']))
+        attendre('dose appliquée relue', lambda: st().get('actual') == 80)
+        aller(150, 100); attendre('120,5 kg/ha sur le bus', lambda: dernier(6) == 12050)
+        if not page.locator('#ratemap.open').count(): page.locator('#rn-ratemap').click()
+        page.get_by_text('+5', exact=True).click(); page.get_by_text('+5', exact=True).click()
+        attendre('110 % : 132,55', lambda: dernier(6) == 13255); page.wait_for_timeout(600); shot(page, 'marche')
+        aller(250, 100); page.wait_for_timeout(1500); assert dernier(6) == 13255 and st()['where'] == 'last'; print('OK   zone sans valeur : dernière dose')
+        page.get_by_text('Dose manuelle', exact=True).click(); page.wait_for_selector('#rm-manual')
+        page.fill('#rm-manual', '60'); page.press('#rm-manual', 'Enter')
+        attendre('dose manuelle 60', lambda: dernier(6) == 6000)
+        page.get_by_text('Zéro (0)', exact=True).click(); attendre('zéro', lambda: dernier(6) == 0)
+        aller(350, 100); page.wait_for_timeout(1500); assert st()['where'] == 'zero'; print('OK   hors de la carte : zéro')
+        aller(50, 100); attendre('retour dans la carte : 88', lambda: dernier(6) == 8800)
+        page.locator('#rm-go').click(); attendre('arrêté', lambda: not st()['on'])
+        page.wait_for_timeout(2500); n = len([b for b in bus if b[1] == 6]); page.wait_for_timeout(3000)
+        assert len([b for b in bus if b[1] == 6]) == n, 'la dose continue après l’arrêt'; print('OK   plus de dose après l’arrêt')
+        page.keyboard.press('Escape'); page.evaluate('lnCloseAll()'); page.wait_for_timeout(500); shot(page, 'carte')
+        ps[-1].terminate(); attendre('outil débranché : plus de bouton', lambda: not page.locator('#rn-ratemap').is_visible(), 40)
+    print('ESSAI MODULATION RÉUSSI')
+finally:
+    for p in ps: p.terminate()
+    for f in ('tc', 'outil', 'app'):
+        if (work/(f+'.log')).exists(): print(f'==== {f}\n' + '\n'.join((work/(f+'.log')).read_text(errors='replace').splitlines()[-40:]))

@@ -1,3 +1,5 @@
+# AgOpenWeb
+# Copyright (C) 2026 AgOpenWeb Contributors
 # SPDX-License-Identifier: Apache-2.0
 # Essai du choix de dossier dans l'application réelle (Linux, sans fenêtre), en français.
 # usage : essai_dossier.py <dossier de l'application> <dossier de travail>

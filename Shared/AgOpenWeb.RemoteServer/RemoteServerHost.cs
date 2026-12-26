@@ -23,7 +23,7 @@ using AgOpenWeb.Services.Interfaces;
 
 namespace AgOpenWeb.RemoteServer;
 
-public sealed class RemoteServerHost
+public sealed partial class RemoteServerHost
 {
     private SimpleWebServer? _server;
     private WebSocketHub? _ws;
@@ -78,6 +78,7 @@ public sealed class RemoteServerHost
     {
         var frames = new List<byte[]>();
         while (_heldToasts.TryDequeue(out var message)) frames.Add(WireCodec.EncodeToast(message));
+        if (RateMap is { } rateMap) frames.Add(WireCodec.EncodeRateMap(rateMap.State()));
         return frames;
     }
 
@@ -517,6 +518,8 @@ public sealed class RemoteServerHost
             req => Task.FromResult(ChangeReport(req, authority, (path, name) =>
                 (AgOpenWeb.Services.BugReport.BugReportAttachments.Refusal.None,
                  AgOpenWeb.Services.BugReport.BugReportAttachments.Remove(path, name)))));
+
+        MapRateMap(server, authority);
 
         await server.StartAsync().ConfigureAwait(false);
         _broadcaster.Start(BroadcastLoop);
