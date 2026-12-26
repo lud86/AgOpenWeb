@@ -56,7 +56,7 @@ def attendre(quoi, test, s=25):
     while time.time() < fin:
         if test(): print('OK  ', quoi); return
         page.wait_for_timeout(200)
-    print('ÉCHEC', quoi, '| état', page.evaluate('window.__rm'), '| bus', bus[-6:]); shot(page, 'echec')
+    print('ÉCHEC', quoi, '| outil', json.dumps(page.evaluate('window.__it || null')), '| état', page.evaluate('window.__rm'), '| bus', bus[-6:]); shot(page, 'echec')
     raise SystemExit(1)
 try:
     for _ in range(60):
@@ -176,8 +176,8 @@ try:
                     y = -16875 + 2250*i; el = (100+i) if i < 8 else (492+i)
                     for ddi, v in ((134, round(-bord - a*(18000**2 - y*y))), (135, y), (67, 2250)):
                         can.send(struct.pack('<IB3x8s', 0x8CCB8100 | adr, 8, bytes([el << 4 & 255 | 3, el >> 4]) + struct.pack('<Hi', ddi, v))); time.sleep(.002)
-            nappe(14324, 2.06e-5)
-            attendre('nappe en courbe, outil de 36 m utilisé', lambda: it().get('active') and it()['sections'] == 16 and abs(it()['width'] - 36) < .01 and it().get('pattern') and len(it().get('ahead', [])) == 16)
+            # Redite à chaque tour : l'outil d'essai répond 0 aux questions du TC, tant qu'il en pose
+            attendre('nappe en courbe, outil de 36 m utilisé', lambda: nappe(14324, 2.06e-5) or it().get('active') and it()['sections'] == 16 and abs(it()['width'] - 36) < .01 and it().get('pattern') and len(it().get('ahead', [])) == 16)
             assert abs(it()['ahead'][0] + 15.1) < .2 and abs(it()['ahead'][7] + 21) < .2, it()['ahead']
             # Le réglage Attelage, au doigt, écran partagé : une correction recule l'outil et la nappe
             page.evaluate("lnOpen('toolcfg', 'ln-vehicle', () => populateToolCfg(true))"); page.locator('[data-tab="tcs-hitch"]').click(); page.wait_for_timeout(600); shot(page, 'attelage')
