@@ -50,4 +50,14 @@
     <ProjectReference Include="..\..\Shared\AgOpenWeb.VirtualTerminal\AgOpenWeb.VirtualTerminal.csproj" />
   </ItemGroup>
 
+  <!-- lud86 fork: SharpIsoTerm's package holds libisoshim.so twice for this head, Android's in its .aar and Linux's under
+       runtimes/linux-* (an android-arm64 build takes those too). Linux's was packed and Android's ignored (XA4301), and
+       Android can't load it. Checked by Tests/ludo/essai_android.sh. -->
+  <Target Name="LeaveOutLinuxIsoShim" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'SharpIsoTerm'))" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('NuGetPackageId', 'SharpIsoTerm'))" />
+    </ItemGroup>
+  </Target>
+
 </Project>

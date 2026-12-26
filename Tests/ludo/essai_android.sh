@@ -7,9 +7,21 @@
 set -euo pipefail
 APK=$1; SDK=${ANDROID_HOME:-$ANDROID_SDK_ROOT}; T=${RUNNER_TEMP:-/tmp}
 export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
+# La bibliothèque du VT doit être celle d'Android, pas celle de Linux (libc.so.6).
+rm -rf "$T/so" && unzip -qo "$APK" 'lib/*/libisoshim.so' -d "$T/so"
+for a in arm64-v8a armeabi-v7a x86_64; do
+  if readelf -d "$T/so/lib/$a/libisoshim.so" | grep -q 'libc\.so\.6'; then echo "ÉCHEC : bibliothèque VT de Linux dans l'APK ($a)"; exit 1; fi
+  echo "OK   bibliothèque VT Android : $a"
+done
+# Une passerelle AOW sur cette machine : l'appareil simulé la voit à 10.0.2.2.
+sudo modprobe vcan && sudo ip link add vcan0 type vcan && sudo ip link set vcan0 up
+git clone -q --depth 1 https://github.com/chriskinal/SharpIsoTerm.git "$T/sit"
+cmake -S "$T/sit/gateway/linux" -B "$T/sit/b" > /dev/null && cmake --build "$T/sit/b" --target aow-linkd > /dev/null
+"$T/sit/b/aow-linkd" --can vcan0 --name "ECU AOG" > "$T/aow.log" 2>&1 &
+export ANDROID_AVD_HOME="$T/avd"; mkdir -p "$ANDROID_AVD_HOME"
 IMG='system-images;android-34;google_apis;x86_64'
 sudo chmod 666 /dev/kvm
-(yes || true) | sdkmanager --install emulator "$IMG" > "$T/sdk.log" 2>&1 || { tail -20 "$T/sdk.log"; exit 1; }
+(yes 2>/dev/null || true) | sdkmanager --install emulator "$IMG" > "$T/sdk.log" 2>&1 || { tail -20 "$T/sdk.log"; exit 1; }
 echo no | avdmanager create avd -n essai -k "$IMG" -d pixel_tablet --force > /dev/null
 emulator -avd essai -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$T/emu.log" 2>&1 &
 trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
