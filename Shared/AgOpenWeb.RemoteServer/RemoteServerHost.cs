@@ -79,6 +79,7 @@ public sealed partial class RemoteServerHost
         var frames = new List<byte[]>();
         while (_heldToasts.TryDequeue(out var message)) frames.Add(WireCodec.EncodeToast(message));
         if (RateMap is { } rateMap) frames.Add(WireCodec.EncodeRateMap(rateMap.State()));
+        if (IsobusTool is { } isobusTool) frames.Add(WireCodec.EncodeForkJson(201, isobusTool()));
         return frames;
     }
 

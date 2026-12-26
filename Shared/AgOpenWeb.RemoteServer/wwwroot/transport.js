@@ -555,6 +555,9 @@ window.RemoteTransport = {
         case 200: // rate map (lud86 fork)
           handlers.onRateMap && handlers.onRateMap(JSON.parse(str()));
           break;
+        case 201: // the ISOBUS implement's tool (lud86 fork)
+          handlers.onIsobusTool && handlers.onIsobusTool(JSON.parse(str()));
+          break;
         case TYPE.TOAST: {
           // One-shot refusal/failure notification (#109).
           handlers.onToast && handlers.onToast(str());

@@ -1,0 +1,365 @@
+// AgOpenWeb
+// Copyright (C) 2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using AgOpenWeb.Models.Configuration;
+using AgOpenWeb.Services.Interfaces;
+using AgOpenWeb.Services.Profile;
+
+namespace AgOpenWeb.Services.Isobus;
+
+/// <summary>
+/// Makes an AgOpenWeb tool of the ISOBUS implement that is connected, once, and picks that tool again each time the
+/// implement comes back (lud86 fork). AOG-TaskController says over UDP that an implement is there (PGN 240, 246) and
+/// keeps the description it was sent on disk; this service reads it there, so both must run on the same computer.
+/// Which implement has which tool is kept in <c>isobus-tools.json</c> in the data folder.
+/// <para>A tool is picked by itself only when nothing can move or spray: no field open, no AutoSteer, no section on.
+/// Otherwise it waits for that, or for the operator's press. The operator's own changes to the tool are kept; a changed
+/// description is only offered.</para>
+/// Threads: UDP's thread, a timer of its own and the web commands, all under one lock; settings are changed only in
+/// <c>onLoop</c> (the host loop), never with the lock held.
+/// </summary>
+public sealed class IsobusToolService : IDisposable
+{
+    public const string FileName = "isobus-tools.json";
+    private const byte TcSource = 0x80, PgnHeartbeat = 0xF0, PgnElements = 0xF6;
+    private const long Never = long.MinValue / 2, AliveMs = 1500, SettleMs = 2000, GoneMs = 5000;
+
+    /// <summary>What the operator is doing: a tool changes by itself only when idle, and on a press unless working.</summary>
+    public enum Activity { Idle, FieldOpen, Working }
+
+    private sealed record Known(string Name, string Profile, string Stamp);
+    private sealed record Found(ImplementPool Pool, ImplementLayout Layout);
+
+    private readonly object _lock = new();
+    private readonly IUdpCommunicationService _udp;
+    private readonly IToolProfileService _tools;
+    private readonly IConfigurationService _config;
+    private readonly ConfigurationStore _store;
+    private readonly Func<Activity> _activity;
+    private readonly Action<Action> _onLoop;
+    private readonly string _tcFolder, _file;
+    private readonly Func<long> _now;
+    private readonly Dictionary<string, (DateTime Written, Found? Found)> _read = new();
+    private readonly List<Known> _known;
+    private readonly Dictionary<int, long> _counts = new(); // section counts heard, and when
+    private readonly HashSet<ulong> _names = new();         // implements in the task controller's list of dosers
+    private int _generation = -1;
+    private long _heard = Never, _since = Never, _present = Never, _sections = Never;
+    private int _count = -1;
+    private Found? _found;
+    private bool _missing, _several, _settled, _applying;
+    private string _activeThen = "", _event = "";
+    private int _eventId;
+    private Timer? _timer;
+
+    public IsobusToolService(IUdpCommunicationService udp, IToolProfileService tools, IConfigurationService config, ConfigurationStore store,
+        Func<Activity> activity, Action<Action> onLoop, string dataFolder, string? tcFolder = null, Func<long>? now = null)
+    {
+        _udp = udp; _tools = tools; _config = config; _store = store; _activity = activity; _onLoop = onLoop;
+        _tcFolder = tcFolder ?? TaskControllerFolder();
+        _file = Path.Combine(dataFolder, FileName);
+        _now = now ?? (() => Environment.TickCount64);
+        _known = ReadKnown();
+        _udp.DataReceived += OnData;
+    }
+
+    public void Start() => _timer ??= new Timer(_ => { try { Tick(); } catch (Exception ex) { Debug.WriteLine($"[IsobusTool] {ex}"); } }, null, 500, 500);
+
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        _udp.DataReceived -= OnData;
+        IsobusSectionMap.Set(null);
+    }
+
+    /// <summary>AOG-TaskController's own folder on this computer (its Settings::get_base_config_dir).</summary>
+    private static string TaskControllerFolder()
+    {
+        var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        var root = !string.IsNullOrEmpty(xdg) ? xdg
+            : OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+        return Path.Combine(root, "AOG-TaskController");
+    }
+
+    private void OnData(object? sender, UdpDataReceivedEventArgs e)
+    {
+        if (e.PGN is not (PgnHeartbeat or PgnElements)) return;
+        var data = e.Data;
+        if (data.Length < 6 || data[2] != TcSource || data.Length < data[4] + 5) return;
+        var b = data.AsSpan(5, data[4]);
+        lock (_lock)
+        {
+            if (e.PGN == PgnHeartbeat)
+            {
+                if (b.Length < 2) return;
+                _heard = _now();
+                _counts[b[1]] = _heard;
+                return;
+            }
+            if (b.Length < 4) return;
+            int generation = BinaryPrimitives.ReadUInt16LittleEndian(b);
+            if (generation != _generation) { _generation = generation; _names.Clear(); }
+            if (b[3] == 0) _names.Clear();
+            else if (b.Length >= 12) _names.Add(BinaryPrimitives.ReadUInt64LittleEndian(b[4..]));
+        }
+    }
+
+    /// <summary>Twice a second.</summary>
+    public void Tick()
+    {
+        Action? work = null;
+        lock (_lock)
+        {
+            long now = _now();
+            bool alive = now - _heard < AliveMs;
+            var counts = _counts.Where(c => c.Key > 0 && now - c.Value < AliveMs).Select(c => c.Key).ToList();
+            // Without sections an implement is still known by the dosers it lists.
+            int count = !alive ? -1 : counts.Count > 0 ? counts[0] : _names.Count > 0 ? 0 : -1;
+            // The task controller reports none for a moment while its implements reconnect.
+            if (counts.Count > 0) _sections = now;
+            else if (alive && _count > 0 && now - _sections < GoneMs) count = _count;
+            _several = counts.Count > 1;
+            if (count >= 0) _present = now;
+            else if (now - _present > GoneMs) Forget();
+            if (count >= 0 && (count != _count || _several))
+            {
+                Forget();
+                _count = count; _since = now;
+            }
+            if (_count >= 0 && count >= 0 && !_several && _found == null && now - _since > SettleMs)
+            {
+                _found = Find(_count);
+                _missing = _found == null;
+                if (_found != null) { _activeThen = _store.ActiveToolProfileName; _settled = false; }
+            }
+            if (_found != null && !_settled && !_applying)
+            {
+                var active = _store.ActiveToolProfileName;
+                if (KnownOf(_found) is not { } known) { Create(_found); known = KnownOf(_found); }
+                if (known == null || known.Profile == active || active != _activeThen) _settled = true; // there, or the operator chose another
+                else if (_activity() == Activity.Idle) work = Load(known.Profile);
+            }
+            IsobusSectionMap.Set(InUse() ? _found!.Layout.Map : null);
+        }
+        if (work != null) _onLoop(work);
+    }
+
+    private void Forget() { _found = null; _missing = false; _count = -1; _settled = false; }
+
+    // The tool in use is this implement's, with the sections its description gives.
+    private bool InUse() => _found != null && KnownOf(_found) is { } k && k.Profile == _store.ActiveToolProfileName
+        && _store.NumSections == _found.Layout.Widths.Count;
+
+    // Its tool, as long as that still exists.
+    private Known? KnownOf(Found f)
+    {
+        var name = Hex(f.Pool.Name);
+        return _known.FirstOrDefault(k => k.Name == name && File.Exists(Path.Combine(_tools.ToolsDirectory, k.Profile + ".json")));
+    }
+
+    private static string Hex(ulong name) => name.ToString("X16", CultureInfo.InvariantCulture);
+
+    // The description the task controller wrote last among those with this number of sections: it writes an implement's
+    // each time the implement connects. The dosers it lists name the implement for certain.
+    private Found? Find(int count)
+    {
+        if (!Directory.Exists(_tcFolder)) return null;
+        var all = new List<(DateTime Written, Found Found)>();
+        foreach (var dir in Directory.EnumerateDirectories(_tcFolder))
+        {
+            if (!ulong.TryParse(Path.GetFileName(dir), NumberStyles.None, CultureInfo.InvariantCulture, out _)) continue;
+            var file = new DirectoryInfo(dir).EnumerateFiles("*.ddop").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+            if (file != null && Read(file) is { } f && f.Pool.SectionCount == count) all.Add((file.LastWriteTimeUtc, f));
+        }
+        var listed = all.Where(a => _names.Contains(a.Found.Pool.Name)).ToList();
+        if (listed.Count > 0) all = listed; else if (count == 0) return null;
+        return all.OrderByDescending(a => a.Written).Select(a => a.Found).FirstOrDefault();
+    }
+
+    private Found? Read(FileInfo file)
+    {
+        if (_read.TryGetValue(file.FullName, out var had) && had.Written == file.LastWriteTimeUtc) return had.Found;
+        Found? found = null;
+        try
+        {
+            if (file.Length < 1 << 20)
+            {
+                var pool = ImplementPool.Parse(File.ReadAllBytes(file.FullName));
+                found = new Found(pool, ImplementLayout.From(pool));
+            }
+        }
+        catch (InvalidDataException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; } // being written: next time
+        _read[file.FullName] = (file.LastWriteTimeUtc, found);
+        return found;
+    }
+
+    // Made in a store of its own: the tool in use is not touched.
+    private void Create(Found f)
+    {
+        var name = string.Concat(f.Pool.Designator.Select(c => char.IsControl(c) || "/\\:*?\"<>|".Contains(c) ? '-' : c)).Trim(' ', '.');
+        if (name.Length > 50) name = name[..50].TrimEnd();
+        if (ProfileNames.WhyNot(name) != null) name = "ISOBUS " + Hex(f.Pool.Name);
+        var existing = _tools.GetAvailableProfiles();
+        var free = name;
+        for (int i = 2; ProfileNames.Twin(existing, free) != null; i++) free = string.Create(CultureInfo.InvariantCulture, $"{name} {i}");
+        try
+        {
+            var scratch = new ConfigurationStore();
+            _tools.CreateDefaultProfile(free, scratch);
+            f.Layout.ApplyTo(scratch);
+            _tools.Save(free, scratch);
+            Remember(f, free);
+            Say("created");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Say("save"); _settled = true; }
+    }
+
+    private void Remember(Found f, string profile)
+    {
+        _known.RemoveAll(k => k.Name == Hex(f.Pool.Name));
+        _known.Add(new Known(Hex(f.Pool.Name), profile, f.Layout.Stamp));
+        WriteKnown();
+    }
+
+    private void Say(string what) { _event = what; _eventId++; }
+
+    // On the host loop: the tool in use is saved, then this one read, as the vehicle and tool picker does.
+    private Action Load(string profile, Found? update = null)
+    {
+        _applying = true;
+        return () =>
+        {
+            string? why = null;
+            try
+            {
+                if (_activity() == Activity.Working || (update == null && !_forced && _activity() != Activity.Idle)) return;
+                _config.SaveProfiles(_store.ActiveVehicleProfileName, _store.ActiveToolProfileName);
+                if (update != null)
+                {
+                    var scratch = new ConfigurationStore();
+                    if (!_tools.Load(profile, scratch)) { why = "save"; return; }
+                    update.Layout.ApplyTo(scratch);
+                    _tools.Save(profile, scratch);
+                    lock (_lock) Remember(update, profile);
+                }
+                if (_config.LoadProfiles(_store.ActiveVehicleProfileName, profile))
+                {
+                    // As the picker: a combine takes only a front implement.
+                    if (_store.Vehicle.Type == Models.VehicleType.Harvester && !_store.Tool.IsToolFrontFixed) _store.Tool.SetToolType("front");
+                    // Its name is the one in use from now on, at the next start too.
+                    _config.SaveProfilesAs(_store.ActiveVehicleProfileName, profile);
+                    why = update != null ? "updated" : _event == "created" ? "made" : "picked"; // both in one go: one message
+                }
+                else why = "save";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { why = "save"; }
+            finally
+            {
+                lock (_lock)
+                {
+                    _applying = false; _forced = false;
+                    if (why != null) { _settled = true; Say(why); }
+                }
+            }
+        };
+    }
+    private bool _forced;
+
+    /// <summary>The operator's presses: <c>isotool.use</c> picks the implement's tool, <c>isotool.update</c> takes its new description.</summary>
+    public void Command(string cmd)
+    {
+        Action? work = null;
+        lock (_lock)
+        {
+            if (_found == null || _applying) return;
+            if (_activity() == Activity.Working) { Say("working"); return; }
+            if (KnownOf(_found) == null) Create(_found); // its tool was deleted
+            if (KnownOf(_found) is not { } known) return;
+            if (cmd == "isotool.use") { _forced = true; work = Load(known.Profile); }
+            else if (cmd == "isotool.update") work = Load(known.Profile, _found);
+        }
+        if (work != null) _onLoop(work);
+    }
+
+    /// <summary>The operator renamed a tool: it stays its implement's.</summary>
+    public void Renamed(string from, string to)
+    {
+        lock (_lock)
+        {
+            int i = _known.FindIndex(k => k.Profile == from);
+            if (i < 0) return;
+            _known[i] = _known[i] with { Profile = to };
+            if (_activeThen == from) _activeThen = to;
+            WriteKnown();
+        }
+    }
+
+    /// <summary>For the screens: what is connected and its tool.</summary>
+    public string StateJson()
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        lock (_lock)
+        {
+            bool alive = _now() - _heard < AliveMs;
+            w.WriteStartObject();
+            w.WriteBoolean("alive", alive);
+            w.WriteString("link", !alive ? "off" : _several ? "several" : _found != null ? "found" : _missing ? "missing" : _count >= 0 ? "reading" : "none");
+            w.WriteNumber("event", _eventId);
+            w.WriteString("said", _event);
+            if (_found is { } f)
+            {
+                var known = KnownOf(f);
+                w.WriteString("name", f.Pool.Designator);
+                w.WriteString("profile", known?.Profile ?? "");
+                w.WriteBoolean("active", known != null && known.Profile == _store.ActiveToolProfileName);
+                w.WriteBoolean("waiting", !_settled);
+                w.WriteBoolean("changed", known != null && known.Stamp != f.Layout.Stamp);
+                w.WriteBoolean("sameSections", _store.NumSections == f.Layout.Widths.Count);
+                w.WriteNumber("width", Math.Round(f.Layout.Width, 2));
+                w.WriteNumber("sections", f.Layout.Widths.Count);
+                w.WriteString("mount", f.Layout.Mount);
+                w.WriteStartArray("notes"); foreach (var n in f.Layout.Notes) w.WriteStringValue(n); w.WriteEndArray();
+                w.WriteStartArray("booms");
+                foreach (var b in f.Pool.Booms.Where(b => b.Sections.Count > 0))
+                {
+                    w.WriteStartObject(); w.WriteString("name", b.Name); w.WriteNumber("sections", b.Sections.Count); w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            }
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private List<Known> ReadKnown()
+    {
+        try { if (File.Exists(_file)) return JsonSerializer.Deserialize<List<Known>>(File.ReadAllText(_file)) ?? new(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        return new();
+    }
+
+    private void WriteKnown()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+            File.WriteAllText(_file + ".tmp", JsonSerializer.Serialize(_known));
+            File.Move(_file + ".tmp", _file, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Say("save"); }
+    }
+}

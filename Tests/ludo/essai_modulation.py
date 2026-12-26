@@ -36,7 +36,7 @@ def ecoute():
             if ddi in (6, 11, 158): bus.append((time.time(), ddi, v, d[0] >> 4 | d[1] << 4))
 threading.Thread(target=ecoute, daemon=True).start()
 def run(name, args, **env): return subprocess.Popen([str(a) for a in args], cwd=work, env={**os.environ, **env}, stdout=open(work/(name+'.log'), 'w'), stderr=subprocess.STDOUT)
-ps = [run('app', [app/'AgOpenWeb.Desktop', '--headless'], AGOPENWEB_DATA=str(data)),
+ps = [run('app', [app/'AgOpenWeb.Desktop', '--headless'], AGOPENWEB_DATA=str(data), XDG_CONFIG_HOME=str(work/'conf')),
       run('tc', [tc, '--can_adapter=socketcan', '--can_channel=vcan0'], XDG_CONFIG_HOME=str(work/'conf'))]
 def shot(page, name):
     page.screenshot(path=str(work/(name+'.jpg')), type='jpeg', quality=55)
@@ -60,7 +60,7 @@ try:
         page.on('pageerror', lambda e: print('ERREUR PAGE', e)); page.on('console', lambda m: m.type == 'error' and print('CONSOLE', m.text))
         page.goto('http://localhost:5174')
         page.wait_for_function('typeof iHoldControl !== "undefined" && iHoldControl === true && appInfo && config', timeout=60000)
-        page.evaluate("() => { const d=RateMap.state; RateMap.state=x=>{window.__rm=JSON.stringify(x); d(x)}; }")
+        page.evaluate("() => { const d=RateMap.state; RateMap.state=x=>{window.__rm=JSON.stringify(x); d(x)}; const t=ShareScreen.tool; ShareScreen.tool=x=>{window.__it=JSON.stringify(x); t(x)}; }")
         send = lambda c: page.evaluate('c=>transport.send(c)', c)
         tout = lambda: json.loads(page.evaluate('window.__rm||"{}"'))
         st = lambda i=0: (tout().get('dosers') or [{}]*3)[i]
@@ -116,6 +116,31 @@ try:
         page.wait_for_timeout(2500); n = doses(eng, sem, mic); page.wait_for_timeout(3000)
         assert doses(eng, sem, mic) == n, 'une dose continue après l’arrêt'; print('OK   plus aucune dose')
         page.keyboard.press('Escape'); page.evaluate('lnCloseAll()'); page.wait_for_timeout(500); shot(page, 'carte')
+        # L'outil créé d'après sa description, et l'écran partagé carte + VT + TC.
+        it = lambda: json.loads(page.evaluate('window.__it||"{}"')); outils = lambda: sorted(p.stem for p in (data/'AgOpenWeb'/'Tools').glob('*.json'))
+        attendre('outil enregistré, pas changé tout seul champ ouvert', lambda: it().get('profile') == 'Seeder 6 m' and it()['waiting'] and not it()['active'])
+        page.locator('#ln-share').click(); page.wait_for_selector('#cardpane.show:not(.closed) #tc-card'); page.wait_for_timeout(1200); shot(page, 'partage')
+        assert page.locator('#cardpane .vt-card').first.is_visible(), 'VT absent'
+        page.get_by_text('Utiliser cet outil', exact=True).click(); attendre('outil utilisé', lambda: it()['active'])
+        attendre('8 tronçons pour 6 m', lambda: page.evaluate('config.tool.numSections') == 8 and abs(it()['width'] - 6) < .01)
+        iso = lambda: page.evaluate('statusBar.isobus && [statusBar.isobus.sectionControl, statusBar.isobus.reported.map(Number).join("")]')
+        send('section.manual'); page.wait_for_timeout(1500); print('tronçons :', iso())
+        if not iso()[0]: send('isobus.sectionControl')
+        attendre('les 14 tronçons de l’outil ouverts', lambda: iso()[1] == '1' * 14)
+        send('section.toggle|0'); attendre('1 rang fermé : graine 1 seule', lambda: iso()[1] == '11' + '01111111' + '1111')
+        send('section.toggle|1'); attendre('2 rangs fermés : micro 1 aussi', lambda: iso()[1] == '11' + '00111111' + '0111')
+        send('section.toggle|2'); send('section.toggle|3'); attendre('4 rangs fermés : moitié de l’engrais', lambda: iso()[1] == '01' + '00001111' + '0011')
+        page.wait_for_timeout(800); shot(page, 'troncons')
+        page.set_viewport_size({'width': 1024, 'height': 640}); page.wait_for_timeout(1000); shot(page, 'petit'); page.set_viewport_size({'width': 1280, 'height': 800})
+        send('section.manual'); page.wait_for_timeout(500); page.reload(); page.wait_for_function('typeof iHoldControl !== "undefined" && iHoldControl === true && config', timeout=60000)
+        page.wait_for_selector('#cardpane.show:not(.closed) #tc-card', timeout=15000); print('OK   écran partagé retrouvé au redémarrage')
+        page.locator('#ln-share').click(); page.wait_for_timeout(500); assert not page.locator('#cardpane.show').count(); print('OK   retour en plein écran')
+        page.evaluate("() => { const t=ShareScreen.tool; ShareScreen.tool=x=>{window.__it=JSON.stringify(x); t(x)}; const d=RateMap.state; RateMap.state=x=>{window.__rm=JSON.stringify(x); d(x)}; }")
+        send('field.close'); attendre('champ fermé', lambda: page.evaluate('window.__rm') and not tout().get('field'))
+        print('profils :', outils()); autre = next(o for o in outils() if o != 'Seeder 6 m')
+        ps[-1].terminate(); page.wait_for_timeout(9000); send('profile.configureTool|' + autre); page.wait_for_timeout(1500); avant = outils()
+        ps.append(run('outil', [tool, '--can_adapter=socketcan', '--can_channel=vcan0', '--preset=seeder']))
+        attendre('outil rebranché : repris tout seul', lambda: it().get('active') and it().get('said') == 'picked', 60); assert outils() == avant; print('OK   pas recréé')
         ps[-1].terminate(); attendre('outil débranché : plus de bouton', lambda: not page.locator('#rn-ratemap').is_visible(), 40)
     print('ESSAI MODULATION RÉUSSI')
 finally:

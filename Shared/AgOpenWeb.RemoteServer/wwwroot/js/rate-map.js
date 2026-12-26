@@ -290,5 +290,9 @@ const RateMap = (() => {
     renderButton(); render();
   }
   function state(next) { s = next; show(); }
-  return { state, draw };
+  // For the shared screen's TC card (js/share-screen.js): each doser in a line, and its tab of the page.
+  const lines = () => !s ? [] : s.dosers.map(x => ({ key: x.key, name: nameOf(x), map: !!x.map, on: x.on, ok: follows(x), dose: x.map && x.dose !== undefined ? num(x.dose) + ' ' + x.unit : '',
+    actual: x.actual === undefined ? '' : num(x.actual) + ' ' + x.unit, state: !x.on ? '' : !x.ours ? T().waiting : T().state[x.state] || '' }));
+  const open = key => { message = ''; choose(key); lnOpen('ratemap', null, render); };
+  return { state, draw, lines, open };
 })();

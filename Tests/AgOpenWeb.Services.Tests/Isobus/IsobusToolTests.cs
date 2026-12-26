@@ -1,0 +1,292 @@
+// AgOpenWeb
+// Copyright (C) 2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using AgOpenWeb.Models.Configuration;
+using AgOpenWeb.Services;
+using AgOpenWeb.Services.Interfaces;
+using AgOpenWeb.Services.Isobus;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using NUnit.Framework;
+
+namespace AgOpenWeb.Services.Tests.Isobus;
+
+/// <summary>The ISOBUS implement's description read, turned into a tool, and that tool made once (lud86 fork).</summary>
+[TestFixture]
+public class IsobusToolTests
+{
+    // ---- A description, as the implement sends it ----
+
+    private sealed class Pool
+    {
+        private readonly MemoryStream _b = new();
+        private int _id = 1, _number;
+        public Pool(ulong name, string designator, bool v4 = true)
+        {
+            Head("DVC", 0); Text(designator); Text("1.0"); _b.Write(BitConverter.GetBytes(name)); Text("SN"); _b.Write(new byte[14]);
+            if (v4) Text("ext");
+        }
+        private void Head(string tag, int id) { _b.Write(Encoding.ASCII.GetBytes(tag)); U16(id); }
+        private void U16(int v) { var b = new byte[2]; BinaryPrimitives.WriteUInt16LittleEndian(b, (ushort)v); _b.Write(b); }
+        private void Text(string s) { var b = Encoding.UTF8.GetBytes(s); _b.WriteByte((byte)b.Length); _b.Write(b); }
+        public int Element(int type, string text, int parent, params (int Ddi, int Value)[] says)
+        {
+            var ids = says.Select(p =>
+            {
+                Head("DPT", ++_id); U16(p.Ddi); _b.Write(BitConverter.GetBytes(p.Value)); Text("p"); U16(0xFFFF);
+                return _id;
+            }).ToList();
+            Head("DPD", ++_id); U16(141); _b.WriteByte(1); _b.WriteByte(8); Text("state"); U16(0xFFFF);
+            ids.Add(_id);
+            Head("DVP", ++_id); _b.Write(new byte[9]); Text("m");
+            int id = ++_id;
+            Head("DET", id); _b.WriteByte((byte)type); Text(text); U16(_number++); U16(parent); U16(ids.Count);
+            foreach (int i in ids) U16(i);
+            return id;
+        }
+        public Pool Boom(int root, string name, int x, params int[] widths)
+        {
+            int f = Element(2, name, root, (134, x), (67, widths.Sum())), left = -widths.Sum() / 2;
+            foreach (int w in widths) { Element(4, "s", f, (134, x), (135, left + w / 2), (67, w)); left += w; }
+            return this;
+        }
+        public byte[] Bytes => _b.ToArray();
+    }
+
+    private static ImplementLayout Layout(Pool p) => ImplementLayout.From(ImplementPool.Parse(p.Bytes));
+    private static int[] Eight => Enumerable.Repeat(750, 8).ToArray();
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void A_sprayer_with_one_boom_is_read_as_it_is(bool v4)
+    {
+        var p = new Pool(42, "Pulvé", v4);
+        int root = p.Element(1, "d", 0);
+        p.Element(6, "c", root, (157, 3), (134, 0));
+        p.Boom(root, "Rampe", -1800, 6000, 3000, 6000);
+        var pool = ImplementPool.Parse(p.Bytes);
+        var l = ImplementLayout.From(pool);
+        Assert.Multiple(() =>
+        {
+            Assert.That((pool.Name, pool.Designator, pool.SectionCount), Is.EqualTo((42UL, "Pulvé", 3)));
+            Assert.That(l.Widths, Is.EqualTo(new[] { 6.0, 3, 6 }));
+            Assert.That((l.Offset, l.Mount, l.FromHitch), Is.EqualTo((0.0, "rear", 1.8)));
+            Assert.That(l.Map, Is.Null);
+            Assert.That(l.Notes, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void Products_over_each_other_make_one_width_and_each_section_follows_its_strips()
+    {
+        var p = new Pool(1, "Semoir");
+        int root = p.Element(1, "d", 0);
+        p.Boom(root, "Engrais", -1500, 3000, 3000).Boom(root, "Graine", -2500, Eight);
+        var l = Layout(p);
+        Assert.That(l.Width, Is.EqualTo(6).Within(1e-9));
+        Assert.That(l.Widths, Has.Count.EqualTo(8));
+        Assert.That(l.Map, Is.EqualTo(new ulong[] { 0x0F, 0xF0, 1, 2, 4, 8, 16, 32, 64, 128 }));
+        Assert.That(l.Notes, Is.EqualTo(new[] { ImplementLayout.NoteHitch }));
+        IsobusSectionMap.Set(l.Map);
+        try
+        {
+            Assert.That(IsobusSectionMap.Apply(0b0000_0001), Is.EqualTo(0b00_0000_0101UL));
+            Assert.That(IsobusSectionMap.Apply(0xFF), Is.EqualTo(0x3FFUL));
+            Assert.That(IsobusSectionMap.Apply(0), Is.Zero);
+        }
+        finally { IsobusSectionMap.Set(null); }
+        Assert.That(IsobusSectionMap.Apply(5), Is.EqualTo(5UL));
+    }
+
+    [Test]
+    public void Sections_listed_from_right_to_left_are_turned_round()
+    {
+        var p = new Pool(1, "x");
+        int f = p.Element(2, "f", p.Element(1, "d", 0));
+        p.Element(4, "right", f, (135, 2000), (67, 2000)); p.Element(4, "left", f, (135, -1000), (67, 4000));
+        var l = Layout(p);
+        Assert.That(l.Widths, Is.EqualTo(new[] { 4.0, 2 }));
+        Assert.That(l.Map, Is.EqualTo(new ulong[] { 2, 1 }));
+    }
+
+    [Test]
+    public void A_towed_or_front_tool_off_centre()
+    {
+        var p = new Pool(1, "x");
+        int root = p.Element(1, "d", 0);
+        p.Element(6, "c", root, (157, 1), (134, 4200));
+        int f = p.Element(2, "f", root);
+        p.Element(4, "s", f, (134, -800), (135, 500), (67, 3000));
+        var l = Layout(p);
+        Assert.That((l.Mount, l.TrailingHitch, l.ToolToPivot, l.Offset), Is.EqualTo(("trailing", 4.2, 0.8, 0.5)));
+        p = new Pool(1, "x");
+        p.Boom(p.Element(1, "d", 0), "f", 1500, 6000);
+        l = Layout(p);
+        Assert.That((l.Mount, l.FromHitch), Is.EqualTo(("front", 1.5)));
+    }
+
+    [Test]
+    public void What_is_not_said_is_noted()
+    {
+        var p = new Pool(1, "x");
+        int f = p.Element(2, "f", p.Element(1, "d", 0));
+        for (int i = 0; i < 4; i++) p.Element(4, "s", f);
+        var l = Layout(p);
+        Assert.That(l.Widths, Has.Count.EqualTo(4));
+        Assert.That(l.Notes, Is.EquivalentTo(new[] { ImplementLayout.NoteWidth, ImplementLayout.NoteHitch, ImplementLayout.NoteLength }));
+    }
+
+    [Test]
+    public void A_damaged_description_is_refused_at_any_length()
+    {
+        var p = new Pool(1, "x"); p.Boom(p.Element(1, "d", 0), "f", 0, Eight);
+        var all = p.Bytes;
+        for (int n = 0; n < all.Length; n++)
+            try { ImplementPool.Parse(all.AsSpan(0, n)); } catch (InvalidDataException) { }
+        Assert.That(() => ImplementPool.Parse(all.AsSpan(0, all.Length - 3)), Throws.TypeOf<InvalidDataException>());
+    }
+
+    // ---- The tool made once ----
+
+    private sealed class Tools : ToolProfileService { public Tools(string dir) : base(NullLogger<ToolProfileService>.Instance, dir) { } }
+    private string _dir = "";
+    private ToolProfileService _tools = null!;
+    private ConfigurationStore _store = null!;
+    private IConfigurationService _config = null!;
+    private IUdpCommunicationService _udp = null!;
+    private IsobusToolService.Activity _activity;
+    private long _now;
+    private readonly List<IsobusToolService> _made = new();
+
+    [SetUp]
+    public void SetUp()
+    {
+        _dir = Directory.CreateTempSubdirectory().FullName;
+        _tools = new Tools(Path.Combine(_dir, "Tools"));
+        Directory.CreateDirectory(_tools.ToolsDirectory);
+        _store = new ConfigurationStore { ActiveToolProfileName = "Default", ActiveVehicleProfileName = "T8" };
+        _config = Substitute.For<IConfigurationService>();
+        _config.LoadProfiles(default!, default!).ReturnsForAnyArgs(c => { _tools.Load(c.ArgAt<string>(1), _store); _store.ActiveToolProfileName = c.ArgAt<string>(1); return true; });
+        _udp = Substitute.For<IUdpCommunicationService>();
+        _activity = IsobusToolService.Activity.Idle;
+        _now = 100000;
+    }
+
+    [TearDown]
+    public void TearDown() { foreach (var s in _made) s.Dispose(); _made.Clear(); Directory.Delete(_dir, true); }
+
+    private IsobusToolService Service()
+    {
+        var s = new IsobusToolService(_udp, _tools, _config, _store, () => _activity, a => a(), _dir, Path.Combine(_dir, "tc"), () => _now);
+        _made.Add(s);
+        return s;
+    }
+
+    private void Write(ulong name, int[] widths, string designator = "Semoir 6/m")
+    {
+        var p = new Pool(name, designator);
+        p.Boom(p.Element(1, "d", 0), "f", -1500, widths);
+        var folder = Directory.CreateDirectory(Path.Combine(_dir, "tc", name.ToString(System.Globalization.CultureInfo.InvariantCulture))).FullName;
+        File.WriteAllBytes(Path.Combine(folder, "L.ddop"), p.Bytes);
+        File.SetLastWriteTimeUtc(Path.Combine(folder, "L.ddop"), DateTime.UtcNow.AddSeconds(name + (ulong)_now / 1000));
+    }
+
+    private void Run(IsobusToolService s, int sections, int ms = 4000)
+    {
+        for (int t = 0; t < ms; t += 500)
+        {
+            _now += 500;
+            var data = new byte[8 + (sections + 7) / 8];
+            data[0] = 0x80; data[1] = 0x81; data[2] = 0x80; data[3] = 0xF0; data[4] = (byte)(2 + (sections + 7) / 8); data[6] = (byte)sections;
+            _udp.DataReceived += Raise.EventWith(new UdpDataReceivedEventArgs { Data = data, PGN = 0xF0 });
+            s.Tick();
+        }
+    }
+
+    [Test]
+    public void The_tool_is_made_once_kept_with_the_operators_changes_and_picked_again()
+    {
+        Write(7, Eight);
+        var s = Service();
+        Run(s, 8);
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Semoir 6-m"));
+        Assert.That((_store.NumSections, _store.ActualToolWidth, _store.Tool.WorkingPointFromHitch), Is.EqualTo((8, 6.0, 1.5)));
+
+        // The operator's own setting, another tool since, then the implement again.
+        _store.Tool.LookAheadOnSetting = 3; _tools.Save("Semoir 6-m", _store);
+        Run(s, 0, 7000);
+        _store.ActiveToolProfileName = "Default"; _store.Tool.LookAheadOnSetting = 1;
+        Write(7, Eight);
+        s = Service(); // another start of the app
+        Run(s, 8);
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Semoir 6-m"));
+        Assert.That(_store.Tool.LookAheadOnSetting, Is.EqualTo(3));
+        Assert.That(_tools.GetAvailableProfiles(), Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void Nothing_changes_by_itself_with_a_field_open_and_a_tool_chosen_by_hand_stays()
+    {
+        Write(7, Eight);
+        _activity = IsobusToolService.Activity.FieldOpen;
+        var s = Service();
+        Run(s, 8);
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Default"));
+        Assert.That(s.StateJson(), Does.Contain("\"waiting\":true"));
+        _activity = IsobusToolService.Activity.Working; s.Command("isotool.use");
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Default"));
+        _activity = IsobusToolService.Activity.FieldOpen; s.Command("isotool.use");
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Semoir 6-m"));
+        _activity = IsobusToolService.Activity.Idle; _store.ActiveToolProfileName = "Charrue";
+        Run(s, 8, 9000);
+        Run(s, 0, 2000); Run(s, 8); // the task controller's short silence is no new connection
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Charrue"));
+    }
+
+    [Test]
+    public void A_changed_description_is_offered_not_taken()
+    {
+        Write(7, Eight);
+        Run(Service(), 8);
+        _store.Tool.LookAheadOnSetting = 3; _tools.Save("Semoir 6-m", _store);
+        Write(7, new[] { 3000, 3000, 3000 });
+        var s = Service();
+        Run(s, 3);
+        Assert.That(s.StateJson(), Does.Contain("\"changed\":true"));
+        Assert.That(_store.NumSections, Is.EqualTo(8));
+        s.Command("isotool.update");
+        Assert.That((_store.NumSections, _store.Tool.LookAheadOnSetting), Is.EqualTo((3, 3.0)));
+        Assert.That(s.StateJson(), Does.Contain("\"changed\":false"));
+    }
+
+    [Test]
+    public void A_renamed_tool_stays_the_implements_and_two_implements_with_one_name_get_two()
+    {
+        Write(7, Eight);
+        var s = Service();
+        Run(s, 8);
+        _tools.Rename("Semoir 6-m", "Mon semoir"); _store.ActiveToolProfileName = "Mon semoir"; s.Renamed("Semoir 6-m", "Mon semoir");
+        s = Service(); Run(s, 8);
+        Assert.That(_tools.GetAvailableProfiles(), Is.EqualTo(new[] { "Mon semoir" }));
+        Write(9, Eight); _now += 60000;
+        s = Service(); Run(s, 8);
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Semoir 6-m"));
+        Assert.That(_tools.GetAvailableProfiles(), Has.Count.EqualTo(2));
+    }
+
+    [Test]
+    public void Without_the_description_the_screen_says_so()
+    {
+        var s = Service();
+        Run(s, 8);
+        Assert.That(s.StateJson(), Does.Contain("\"missing\""));
+        Assert.That(_tools.GetAvailableProfiles(), Is.Empty);
+    }
+}

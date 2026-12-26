@@ -268,6 +268,8 @@ const CardPane = (() => {
       if (on) tab = Math.floor(order.filter(x => x.isOpen()).indexOf(c) / 2);
       layoutNow();
     },
+    // The shared screen's button (lud86 fork): the operator's own press, so the drawer opens to Split at once.
+    open() { pos = openPos = 'split'; tab = 0; save(); if (split()) layoutNow(); },
     // A card's name changed (its tab's label).
     renamed() { if (split()) layoutNow(); },
     // Each frame: the guidance strip while Full.

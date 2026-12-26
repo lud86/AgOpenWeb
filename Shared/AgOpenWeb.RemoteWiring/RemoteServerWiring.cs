@@ -589,6 +589,7 @@ public static partial class RemoteServerWiring
                                         services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>(),
                                         configService, cmd, arg) is { } profileNote)
                                         vm.ReportFailure(profileNote);
+                                    else if (cmd == "profile.rename") IsobusToolRemote.Renamed(arg); // (lud86 fork)
                                     return;
                                 // --- AutoSteer config hardware-push actions (Phase 9). All
                                 // route through the AutoSteerConfigViewModel so the PGN /
@@ -735,6 +736,9 @@ public static partial class RemoteServerWiring
                                     return;
                                 case var rate when rate.StartsWith("ratemap.", StringComparison.Ordinal):
                                     RateMapRemote.Command(rate, arg);
+                                    return;
+                                case "isotool.use": case "isotool.update":
+                                    IsobusToolRemote.Command(cmd);
                                     return;
                                 // The data folder (lud86 fork): disk work, so not on this loop.
                                 case "app.folder.browse":
@@ -1069,6 +1073,7 @@ public static partial class RemoteServerWiring
                     };
 
                     RateMapRemote.Start(server, services); // prescription map (lud86 fork)
+                    IsobusToolRemote.Start(server, services, vm); // the implement's tool (lud86 fork)
 
                     // GPS source (#157): the incoming sentence for the GPS detail card, and
                     // "Dual GPS on but no dual heading" while real GPS is live ($PANDA with

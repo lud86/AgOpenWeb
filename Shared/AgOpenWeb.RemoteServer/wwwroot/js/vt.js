@@ -724,5 +724,6 @@ const Vt = (() => {
     return term;
   }
 
-  return { message, image, render };
+  // For the shared screen (lud86 fork): how many terminals there are, and the first one's card.
+  return { message, image, render, get count() { return terms.length; }, first: () => terms[0] };
 })();

@@ -97,11 +97,14 @@ public static class WireCodec
     }
 
     /// <summary>The rate map's state (lud86 fork), as JSON: RateMapService.StateJson. Number 200, clear of upstream's.</summary>
-    public static byte[] EncodeRateMap(string json)
+    public static byte[] EncodeRateMap(string json) => EncodeForkJson(200, json);
+
+    /// <summary>A frame of this fork: its number and a JSON text (200 the rate map, 201 the ISOBUS implement's tool).</summary>
+    public static byte[] EncodeForkJson(byte type, string json)
     {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
-        w.Write((byte)200);
+        w.Write(type);
         WriteStr(w, json);
         return ms.ToArray();
     }

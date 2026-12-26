@@ -1082,7 +1082,8 @@ public class AutoSteerService : IAutoSteerService
         // goes back to 254 a second after the last one.
         if (_fieldOpen)
         {
-            _udpService.SendToModules(PgnBuilder.BuildSection64Pgn(ref _state, _toolTipSpeedTenths));
+            // An ISOBUS implement's own section order (lud86 fork); as they are without one.
+            _udpService.SendToModules(PgnBuilder.BuildSection64Pgn(Isobus.IsobusSectionMap.Apply(_state.SectionStates), _toolTipSpeedTenths));
         }
         else if (_sectionsOffPending)
         {

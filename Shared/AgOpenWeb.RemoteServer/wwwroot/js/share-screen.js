@@ -1,0 +1,159 @@
+// AgOpenWeb
+// Copyright (C) 2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The shared screen (lud86 fork): one button puts the map on one side and, beside it, the implement's terminal (VT) over
+// the task controller's card (TC). The card pane (js/card-pane.js) does the layout; its handle still moves the edge.
+// The TC card shows the implement, the tool made of it (the host's IsobusToolService), its sections and its dosers.
+// Texts here, in English and French, as in js/rate-map.js.
+
+const ShareScreen = (() => {
+  const TEXT = {
+    en: {
+      button: 'Split screen: map, VT and TC', card: 'Task controller', off: 'AOG-TaskController is not heard. Start it on this tablet.', none: 'No ISOBUS implement connected.', reading: 'Reading the implement…',
+      several: 'Several implements with sections are connected: pick the tool yourself.', missing: '{n} sections, but the implement’s description isn’t on this device. AOG-TaskController must run on the same tablet as AgOpenWeb.',
+      tool: 'Tool', size: '{w} m, {n} sections', one: '{w} m, 1 section', mount: { rear: 'mounted', front: 'front', trailing: 'towed' }, active: 'In use', use: 'Use this tool', update: 'Update the tool',
+      waiting: 'Close the field to switch to it, or press the button.', changed: 'The implement now describes itself differently from the saved tool.', sections: 'Its number of sections was changed by hand: the implement expects {n}.',
+      updateSure: 'Replace the widths, the offset and the hitch of “{p}” with what the implement says? Its other settings stay.',
+      check: 'Check in the tool’s settings:', notes: { width: 'the width (the implement doesn’t say it)', hitch: 'the hitch: mounted or towed', length: 'the distance behind the tractor', many: 'the sections (more than 64)' },
+      control: 'Section control', auto: 'AUTO', manual: 'MANUAL', dosers: 'Rates', nomap: 'no map', applied: 'applied', viewonly: 'View only: another screen has control',
+      said: { created: 'New tool saved: {p}', made: 'New tool saved and in use: {p}', picked: 'Tool in use: {p}', updated: 'Tool updated: {p}', save: 'The tool couldn’t be saved or read.', working: 'Turn AutoSteer and the sections off first.' },
+    },
+    fr: {
+      button: 'Écran partagé : carte, VT et TC', card: 'Task Controller', off: 'AOG-TaskController n’est pas entendu. Lance-le sur cette tablette.', none: 'Aucun outil ISOBUS connecté.', reading: 'Lecture de l’outil…',
+      several: 'Plusieurs outils à tronçons sont connectés : choisis l’outil toi-même.', missing: '{n} tronçons, mais la description de l’outil n’est pas sur cet appareil. AOG-TaskController doit tourner sur la même tablette qu’AgOpenWeb.',
+      tool: 'Outil', size: '{w} m, {n} tronçons', one: '{w} m, 1 tronçon', mount: { rear: 'porté', front: 'frontal', trailing: 'traîné' }, active: 'Utilisé', use: 'Utiliser cet outil', update: 'Mettre l’outil à jour',
+      waiting: 'Ferme le champ pour passer sur cet outil, ou appuie sur le bouton.', changed: 'L’outil se décrit autrement que l’outil enregistré.', sections: 'Le nombre de tronçons a été changé à la main : l’outil en attend {n}.',
+      updateSure: 'Remplacer les largeurs, le décalage et l’attelage de « {p} » par ce que dit l’outil ? Ses autres réglages restent.',
+      check: 'À vérifier dans les réglages de l’outil :', notes: { width: 'la largeur (l’outil ne la donne pas)', hitch: 'l’attelage : porté ou traîné', length: 'la distance derrière le tracteur', many: 'les tronçons (plus de 64)' },
+      control: 'Coupure de tronçons', auto: 'AUTO', manual: 'MANUEL', dosers: 'Doses', nomap: 'pas de carte', applied: 'appliquée', viewonly: 'Lecture seule : un autre écran a la main',
+      said: { created: 'Nouvel outil enregistré : {p}', made: 'Nouvel outil enregistré et utilisé : {p}', picked: 'Outil utilisé : {p}', updated: 'Outil mis à jour : {p}', save: 'L’outil n’a pas pu être enregistré ou lu.', working: 'Coupe d’abord l’autoguidage et les tronçons.' },
+    },
+  };
+  const french = () => String(I18n.language).startsWith('fr');
+  const T = () => TEXT[french() ? 'fr' : 'en'];
+  const fill = (t, v) => t.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? '');
+  const el = (tag, css, text) => { const d = document.createElement(tag); if (css) d.style.cssText = css; if (text !== undefined) d.textContent = text; return d; };
+  let s = null, seen = null, built = '';
+
+  // ---- The TC card ----
+
+  const card = el('div'); card.id = 'tc-card'; card.className = 'chart-card'; card.setAttribute('translate', 'no');
+  card.style.cssText = 'display:none;top:calc(90px + var(--sat));left:calc(120px + var(--sal))';
+  card.innerHTML = '<div class="chart-hdr"><span class="tc-title" style="display:flex;align-items:center;gap:8px"><span class="vt-dot"></span><span></span></span><span><button class="chart-x">✕</button></span></div><div class="tc-body" style="padding:8px;overflow-y:auto;max-height:420px;box-sizing:border-box;color:var(--text);font:500 13px system-ui,sans-serif"></div>';
+  const tpl = document.getElementById('vt-card-tpl'); tpl.parentNode.insertBefore(card, tpl);
+  wireCardDrag(card);
+  const dot = card.querySelector('.vt-dot'), title = card.querySelector('.tc-title').lastChild, body = card.querySelector('.tc-body');
+  const shown = () => card.style.display !== 'none';
+  const pc = CardPane.track(card, {
+    name: () => 'TC', isOpen: shown,
+    fit(w, h) {
+      card.style.width = w == null ? '' : Math.floor(w) + 'px';
+      body.style.height = w == null ? '' : Math.max(60, Math.floor(h) - (card.querySelector('.chart-hdr').offsetHeight || 30) - 4) + 'px';
+      body.style.maxHeight = w == null ? '420px' : 'none';
+    },
+  });
+  function show(on) { card.style.display = on ? '' : 'none'; CardPane.shown(pc, on); if (on) { built = ''; render(); } renderButton(); }
+  card.querySelector('.chart-x').addEventListener('click', e => { e.stopPropagation(); show(false); if (!terminal()) leave(); });
+
+  function button(text, fn, color) {
+    const b = el('button', 'min-height:44px;height:auto;flex:1;padding:4px 10px' + (color ? ';color:#fff;background:' + color : ''), text); b.className = 'lang-btn';
+    b.addEventListener('click', e => { e.stopPropagation(); if (iHoldControl) fn(); else showToast(T().viewonly); });
+    return b;
+  }
+  const box = () => { const d = el('div', 'border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px'); body.appendChild(d); return d; };
+
+  // Rebuilt only when something in it differs, so a press is never lost.
+  function render() {
+    if (!shown()) return;
+    const t = T(), iso = statusBar && statusBar.isobus, dosers = RateMap.lines(), cells = iso ? iso.reported : [];
+    const { event, said, ...rest } = s || {};
+    const key = JSON.stringify([rest, iso && iso.sectionControl, cells, dosers, I18n.language]);
+    if (key === built) return;
+    built = key;
+    const link = s ? s.link : 'off', scroll = body.scrollTop;
+    title.textContent = t.card;
+    dot.className = 'vt-dot ' + (link === 'off' ? 'bad' : link === 'found' && s.active ? 'ok' : 'wait');
+    body.innerHTML = '';
+    const a = box();
+    if (link !== 'found') a.append(el('div', '', fill(t[link], { n: cells.length })));
+    else {
+      const num = v => v.toLocaleString(french() ? 'fr' : 'en');
+      a.append(el('div', 'font-weight:700;font-size:16px', s.name || s.profile), el('div', 'color:var(--text-2);margin-top:2px', fill(s.sections === 1 ? t.one : t.size, { w: num(s.width), n: s.sections }) + ', ' + t.mount[s.mount]));
+      if (s.booms.length > 1) a.append(el('div', 'color:var(--text-2);margin-top:2px', s.booms.map(b => b.name + ' : ' + b.sections).join(' · ')));
+      const p = el('div', 'margin-top:6px', t.tool + ' : ' + (s.profile || '–')); a.append(p);
+      if (s.active) p.append(el('span', 'color:#39c46a;font-weight:700;margin-left:8px', '✓ ' + t.active));
+      const warn = x => a.append(el('div', 'color:#ffb347;margin-top:4px', x));
+      if (s.waiting && !s.active) warn(t.waiting);
+      if (s.changed) warn(t.changed); else if (s.active && !s.sameSections) warn(fill(t.sections, { n: s.sections }));
+      if (s.notes.length) warn(t.check + ' ' + s.notes.map(n => t.notes[n] || n).join(', ') + '.');
+      const row = el('div', 'display:flex;gap:6px;margin-top:8px');
+      if (!s.active) row.append(button(t.use, () => transport.send('isotool.use'), '#1f8f3f'));
+      if (s.changed || (s.active && !s.sameSections)) row.append(button(t.update, () => showConfirm(t.update, fill(t.updateSure, { p: s.profile }), () => transport.send('isotool.update'))));
+      if (row.children.length) a.append(row);
+    }
+    if (cells.length) {
+      const c = box(), head = el('div', 'display:flex;align-items:center;gap:8px');
+      const on = iso.sectionControl, b = button(on ? t.auto : t.manual, () => transport.send('isobus.sectionControl'), on ? '#1f8f3f' : ''); b.style.flex = '0 0 110px';
+      head.append(el('div', 'flex:1;font-weight:600', t.control), b);
+      const line = el('div', 'display:flex;gap:2px;margin-top:8px');
+      for (const x of cells) line.append(el('i', 'flex:1;height:14px;border-radius:3px;background:' + (x ? '#2ecc71' : '#6b7280')));
+      c.append(head, line);
+    }
+    if (dosers.length) {
+      const c = box(); c.append(el('div', 'font-weight:600', t.dosers));
+      for (const d of dosers) {
+        const b = el('button', 'display:flex;width:100%;min-height:48px;height:auto;margin-top:6px;padding:4px 10px;align-items:center;gap:8px;text-align:left' + (d.on ? ';border:2px solid ' + (d.ok ? '#39c46a' : '#ffb347') : '')); b.className = 'lang-btn';
+        const right = el('div', 'text-align:right'); right.append(el('div', 'font-weight:700;font-size:15px', d.map ? d.dose || '–' : t.nomap));
+        if (d.on) right.append(el('div', 'font-weight:500;font-size:12px', d.ok ? (d.actual ? t.applied + ' : ' + d.actual : '') : d.state));
+        b.append(el('div', 'flex:1', d.name), right);
+        b.addEventListener('click', e => { e.stopPropagation(); RateMap.open(d.key); });
+        c.append(b);
+      }
+    }
+    body.scrollTop = scroll;
+  }
+
+  // ---- The button ----
+
+  const KEY = 'share.screen', nav = document.getElementById('ln-share');
+  nav.innerHTML = '<svg class="ln-ic" viewBox="0 0 48 48" style="fill:none;stroke:currentColor"><rect x="4" y="8" width="40" height="32" rx="3" stroke-width="2.5"/><path d="M26 8v32M26 24h18" stroke-width="2.5"/><path d="M15 15l6 16-6-4-6 4z" fill="currentColor" stroke="none"/><g fill="currentColor" stroke="none" font-size="10" font-weight="700" font-family="system-ui,sans-serif" text-anchor="middle"><text x="35" y="20">VT</text><text x="35" y="36">TC</text></g></svg>';
+  let kept = {}; // on: open at the next start too; float: the cards floated before, so they do again after
+  try { kept = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (_) {}
+  const keep = v => { kept = v; try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (_) {} };
+  const terminal = () => { const f = Vt.first(); return f && f.open() ? f : null; };
+  const isOn = () => shown() && CardPane.layout !== 'float' && CardPane.position !== 'closed';
+  function renderButton() { nav.title = T().button; nav.classList.toggle('active', isOn()); }
+  function enter() {
+    lnCloseAll();
+    if (CardPane.layout === 'float') { keep({ on: true, float: true }); CardPane.setLayout('right'); } else keep({ on: true, float: kept.float });
+    show(false);
+    if (Vt.first()) { Vt.first().setOpen(false); Vt.first().setOpen(true); } // the terminal on top
+    show(true);
+    CardPane.open();
+    renderButton();
+  }
+  function leave() {
+    const float = kept.float; keep({});
+    if (shown()) show(false);
+    if (terminal()) terminal().setOpen(false);
+    if (float) CardPane.setLayout('float');
+    renderButton();
+  }
+  nav.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (isOn()) leave(); else enter(); });
+
+  // The host's state. What it did for the implement is said once, not again to a page that connects later.
+  function tool(next) {
+    s = next;
+    if (seen !== null && s.event !== seen && s.said) showToast(fill(T().said[s.said] || s.said, { p: s.profile || '' }));
+    seen = s.event;
+    render();
+  }
+  // Left open at the last start: open again, once the terminal is known (or won't be).
+  addEventListener('load', () => {
+    let tries = 0;
+    const again = kept.on && setInterval(() => { if (Vt.count || ++tries > 10) { clearInterval(again); if (!isOn()) enter(); } }, 500);
+    setInterval(() => { render(); renderButton(); }, 500);
+  });
+  return { tool };
+})();
