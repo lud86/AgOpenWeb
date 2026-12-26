@@ -5,6 +5,7 @@
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Base;
 using AgOpenWeb.Models.Configuration;
+using AgOpenWeb.Models.Coverage;
 using AgOpenWeb.Models.Sections;
 using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.Section;
