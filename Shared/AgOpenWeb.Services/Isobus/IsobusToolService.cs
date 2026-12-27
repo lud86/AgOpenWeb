@@ -36,6 +36,7 @@ public sealed partial class IsobusToolService : IDisposable
     public const string FileName = "isobus-tools.json";
     private const byte TcSource = 0x80, PgnHeartbeat = 0xF0, PgnElements = 0xF6, PgnMessage = 0xDD;
     private const long Never = long.MinValue / 2, AliveMs = 1500, SettleMs = 2000, GoneMs = 5000, WidthMs = 8000;
+    private const int SayingMs = 20000; // an implement that never stops changing its places is taken as it is
 
     /// <summary>What the operator is doing: a tool changes by itself only when idle, and on a press unless working.</summary>
     public enum Activity { Idle, FieldOpen, Working }
@@ -165,7 +166,9 @@ public sealed partial class IsobusToolService : IDisposable
                 _found = Find(_count);
                 _missing = _found == null;
                 // Its description has no width: wait for the one the task controller says, a moment later.
-                if (_found != null && Live(_found.Pool) is { } live) _found = live;
+                // Still saying its sections: a tool made now would have some of them in the wrong place.
+                if (_found != null && !_live.QuietFor(1200) && now - _since < SayingMs) _found = null;
+                else if (_found != null && Live(_found.Pool) is { } live) _found = live;
                 else if (_found != null && NoWidth(_found))
                 {
                     if (SaidWidth() is { } said) _found = _found with { Layout = ImplementLayout.From(_found.Pool, said) };
