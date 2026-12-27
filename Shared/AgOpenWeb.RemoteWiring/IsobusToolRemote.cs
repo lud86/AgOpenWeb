@@ -30,8 +30,8 @@ internal static class IsobusToolRemote
             work => ui.Post(work), AppDataRoot.Documents);
         _service = tool;
         var isobus = services.GetRequiredService<IIsobusTaskControllerService>();
-        // A computer's work: a phone or tablet of its own can't run another program.
-        var launcher = OperatingSystem.IsWindows() || (OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid())
+        // A computer's work; on Android only the program inside the app can be run.
+        var launcher = OperatingSystem.IsWindows() || (OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid()) || TaskControllerLauncher.Bundled != null
             ? new TaskControllerLauncher(AppDataRoot.Documents, () => isobus.Status.IsAlive) : null;
         _launcher = launcher;
         string State() => launcher == null ? tool.StateJson() : tool.StateJson()[..^1] + ",\"run\":" + launcher.StateJson() + "}";

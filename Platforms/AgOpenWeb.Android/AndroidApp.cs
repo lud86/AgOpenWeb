@@ -29,5 +29,10 @@ public class AndroidApp : global::Android.App.Application
         // (which can happen without MainActivity ever running) both go through here first.
         // Must happen before anything reads AppDataRoot.Documents.
         AgOpenWeb.Android.Services.AndroidDataRoot.Initialize(this);
+
+        // AOG-TaskController inside the app (lud86 fork, Tests/ludo/tc_android.sh): installed with its native libraries,
+        // the one folder Android lets an app run a program from.
+        if (ApplicationInfo?.NativeLibraryDir is { } libraries && Path.Combine(libraries, "libaogtaskcontroller.so") is var program && File.Exists(program))
+            AgOpenWeb.Services.Isobus.TaskControllerLauncher.Bundled = program;
     }
 }

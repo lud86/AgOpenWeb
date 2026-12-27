@@ -144,7 +144,7 @@ jobs:
           gh release create "$TAG" dist/agopenweb-win-x64.zip \
             --target "$GITHUB_SHA" --latest \
             --title "AgOpenWeb + VT, officiel du $DATE ($TAG)" \
-            --notes "Version officielle [\`${OFFICIAL::7}\`](https://github.com/AgOpenGPS-Official/AgOpenWeb/commit/$OFFICIAL) du $DATE, avec le terminal VT activé. Windows : extraire le zip, puis lancer AgOpenWeb.Desktop.exe. Android : installer l'APK, qui arrive quelques minutes après le zip (sans AOG-TaskController, qui n'existe pas pour Android)."
+            --notes "Version officielle [\`${OFFICIAL::7}\`](https://github.com/AgOpenGPS-Official/AgOpenWeb/commit/$OFFICIAL) du $DATE, avec le terminal VT activé. Windows : extraire le zip, puis lancer AgOpenWeb.Desktop.exe. Android : installer l'APK, qui arrive quelques minutes après le zip (avec AOG-TaskController dedans)."
 
   # L'APK. Un échec ici n'empêche pas la version Windows.
   android:
@@ -184,6 +184,22 @@ jobs:
           V=$(python3 -c "import json;print(json.load(open('global.json'))['sdk']['version'])")
           for i in 1 2 3; do dotnet workload install android --version "$V" && exit 0; sleep 10; done; exit 1
 
+      # Le Task Controller du fork, compilé pour Android et rangé dans l'APK ; gardé tant que son code ne change pas.
+      - id: tcsha
+        run: echo "sha=$(git ls-remote https://github.com/lud86/AOG-TaskController.git refs/heads/officiel/isobridge-tc | cut -f1)" >> "$GITHUB_OUTPUT"
+      - id: tccache
+        uses: actions/cache@v4
+        with:
+          path: Platforms/AgOpenWeb.Android/tc
+          key: tc-android-${{ steps.tcsha.outputs.sha }}-${{ hashFiles('Tests/ludo/tc_android.sh') }}
+      - name: Compiler AOG-TaskController pour Android
+        if: steps.tccache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build >/dev/null
+          git clone -q -b officiel/isobridge-tc https://github.com/lud86/AOG-TaskController.git "$RUNNER_TEMP/tca"
+          git -C "$RUNNER_TEMP/tca" fetch -q https://github.com/AgOpenGPS-Official/AOG-TaskController.git 'refs/tags/v*:refs/tags/v*' || true
+          Tests/ludo/tc_android.sh "$RUNNER_TEMP/tca"
+
       # Une clé fixe (secrets ANDROID_KEYSTORE_BASE64 et ANDROID_KEYSTORE_PASSWORD, alias agopenweb) permet
       # d'installer une version par-dessus l'autre. Sans elle, chaque APK a une clé d'essai différente.
       - name: Compiler l'APK
@@ -206,6 +222,13 @@ jobs:
       - name: Essayer l'APK dans un appareil simulé
         run: |
           pip install -q playwright --break-system-packages
+          command -v ninja >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build >/dev/null; }
+          # L'outil virtuel de cette machine. Il cherche un TC n° 1 ; celui de l'application est le n° 2.
+          git clone -q --depth 1 -b officiel/isobridge-tc https://github.com/lud86/AOG-TaskController.git "$RUNNER_TEMP/tcv"
+          sed -i 's/FunctionInstance, 0 }/FunctionInstance, 1 }/' "$RUNNER_TEMP/tcv/tools/virtual_implement.cpp"
+          cmake -S "$RUNNER_TEMP/tcv" -B "$RUNNER_TEMP/tcv/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DAOG_TC_VALIDATE_IOP=OFF > "$RUNNER_TEMP/cv.log" 2>&1 || { tail -30 "$RUNNER_TEMP/cv.log"; exit 1; }
+          cmake --build "$RUNNER_TEMP/tcv/build" --target aog_virtual_implement > "$RUNNER_TEMP/cv.log" 2>&1 || { tail -30 "$RUNNER_TEMP/cv.log"; exit 1; }
+          export OUTIL="$(find "$RUNNER_TEMP/tcv/build" -type f -name aog_virtual_implement | head -1)"
           Tests/ludo/essai_android.sh dist/agopenweb-android.apk
 
       - uses: actions/upload-artifact@v4

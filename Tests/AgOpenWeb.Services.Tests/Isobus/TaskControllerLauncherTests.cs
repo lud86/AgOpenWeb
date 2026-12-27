@@ -36,6 +36,26 @@ public class TaskControllerLauncherTests
         Assert.That((hello.Length, hello[3], bye[3]), Is.EqualTo((28, (byte)2, (byte)5)));
     }
 
+    [TestCase("192.168.5.20", "", null)] // the network it starts with
+    [TestCase("10.0.2.15", "", "[10,0,2]")]
+    [TestCase("10.0.2.15", "{\"subnet\":[10,0,2],\"tcNumber\":2}", "[10,0,2]")]
+    [TestCase("192.168.1.8", "{\"subnet\":[10,0,2],\"tcNumber\":2}", "[192,168,1]")]
+    public void The_one_inside_the_app_is_told_the_network(string address, string had, string? subnet)
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = Path.Combine(dir, "settings.json");
+            if (had.Length > 0) File.WriteAllText(file, had);
+            TaskControllerLauncher.SetSubnet(dir, new[] { IPAddress.Parse(address) });
+            if (subnet == null) { Assert.That(File.Exists(file), Is.False); return; }
+            var now = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+            Assert.That(now["subnet"]!.ToJsonString(), Is.EqualTo(subnet));
+            if (had.Length > 0) Assert.That((int)now["tcNumber"]!, Is.EqualTo(2), "its other settings are kept");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     [Test]
     public void With_a_terminal_link_the_task_controller_waits_for_it()
     {

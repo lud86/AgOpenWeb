@@ -13,6 +13,7 @@ for a in arm64-v8a armeabi-v7a x86_64; do
   if readelf -d "$T/so/lib/$a/libisoshim.so" | grep -q 'libc\.so\.6'; then echo "ÉCHEC : bibliothèque VT de Linux dans l'APK ($a)"; exit 1; fi
   echo "OK   bibliothèque VT Android : $a"
 done
+for a in arm64-v8a armeabi-v7a x86_64; do unzip -l "$APK" "lib/$a/libaogtaskcontroller.so" > /dev/null || { echo "ÉCHEC : pas de Task Controller dans l'APK ($a)"; exit 1; }; done; echo "OK   Task Controller dans l'APK"
 # Une passerelle AOW sur cette machine : l'appareil simulé la voit à 10.0.2.2.
 sudo modprobe vcan && sudo ip link add vcan0 type vcan && sudo ip link set vcan0 up
 git clone -q --depth 1 https://github.com/chriskinal/SharpIsoTerm.git "$T/sit"
@@ -32,4 +33,4 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 adb shell monkey -p com.agopenweb.android -c android.intent.category.LAUNCHER 1 > /dev/null
 adb forward tcp:5599 tcp:5174
-python3 -u "$(dirname "$0")/essai_android.py" || { adb logcat -d | grep -iE 'agopenweb|AndroidRuntime|DOTNET|mono' | tail -80; exit 1; }
+python3 -u "$(dirname "$0")/essai_android.py" || { adb logcat -d | grep -iE 'agopenweb|AndroidRuntime|DOTNET|mono|aogtask|avc:' | tail -80; tail -20 "$T/aow.log"; adb root; sleep 3; adb shell 'cat /data/data/com.agopenweb.android/files/.config/AOG-TaskController/settings.json; ps -A | grep -i aogtask; for f in $(ls -t /data/data/com.agopenweb.android/files/.config/AOG-TaskController/logs/* | head -1); do tail -60 $f; done'; exit 1; }

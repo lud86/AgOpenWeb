@@ -92,7 +92,7 @@ public sealed partial class IsobusToolService : IDisposable
     }
 
     /// <summary>AOG-TaskController's own folder on this computer (its Settings::get_base_config_dir).</summary>
-    private static string TaskControllerFolder()
+    internal static string TaskControllerFolder()
     {
         var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
         var root = !string.IsNullOrEmpty(xdg) ? xdg
