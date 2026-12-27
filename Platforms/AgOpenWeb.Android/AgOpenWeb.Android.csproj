@@ -50,6 +50,13 @@
     <ProjectReference Include="..\..\Shared\AgOpenWeb.VirtualTerminal\AgOpenWeb.VirtualTerminal.csproj" />
   </ItemGroup>
 
+  <!-- lud86 fork: AOG-TaskController for Android, when Tests/ludo/tc_android.sh built it. -->
+  <ItemGroup>
+    <AndroidNativeLibrary Include="tc\arm64-v8a\*.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="tc\armeabi-v7a\*.so" Abi="armeabi-v7a" />
+    <AndroidNativeLibrary Include="tc\x86_64\*.so" Abi="x86_64" />
+  </ItemGroup>
+
   <!-- lud86 fork: SharpIsoTerm's package holds libisoshim.so twice for this head, Android's in its .aar and Linux's under
        runtimes/linux-* (an android-arm64 build takes those too). Linux's was packed and Android's ignored (XA4301), and
        Android can't load it. Checked by Tests/ludo/essai_android.sh. -->

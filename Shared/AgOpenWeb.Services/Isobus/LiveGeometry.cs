@@ -28,7 +28,8 @@ public sealed class LiveGeometry
     public LiveGeometry(Func<long>? now = null) => _now = now ?? (() => Environment.TickCount64);
 
     /// <summary>Nothing changed for a moment: an implement says its sections one by one, 0.2 s for sixteen.</summary>
-    public bool Quiet { get { lock (_lock) return _now() - _changed > 300; } }
+    public bool Quiet => QuietFor(300);
+    public bool QuietFor(int ms) { lock (_lock) return _now() - _changed > ms; }
 
     private readonly object _lock = new();
     private readonly Dictionary<ulong, byte> _addresses = new();

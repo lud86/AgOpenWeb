@@ -9,8 +9,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 
 namespace AgOpenWeb.Services.Isobus;
@@ -28,6 +30,9 @@ public sealed class TaskControllerLauncher : IDisposable
 {
     public const string FileName = "task-controller.json", ProgramName = "AOG-TaskController", Bridge = "ISOBridge";
     private const int BridgePort = 9200;
+
+    /// <summary>The program that came inside the app (Android); null elsewhere. Set once, before the backend starts.</summary>
+    public static string? Bundled { get; set; }
 
     /// <summary>What is kept in the file. Channel is the box's address for the ISOBridge.</summary>
     public sealed record Settings(bool Auto = true, string Adapter = Bridge, string Channel = "192.168.5.126", int Instance = 1, string Program = "");
@@ -123,6 +128,7 @@ public sealed class TaskControllerLauncher : IDisposable
             if (_stopped || _settings != s) return;
             try
             {
+                if (program == Bundled) SetSubnet(IsobusToolService.TaskControllerFolder(), LocalAddresses());
                 _ours = Process.Start(StartInfo(program, s with { Channel = channel }));
                 _startedAt = now;
                 _channel = channel;
@@ -151,9 +157,45 @@ public sealed class TaskControllerLauncher : IDisposable
         return found.Length > 0;
     }
 
+    /// <summary>The task controller talks to the app by broadcast on the network of its settings, 192.168.5 until told. AgIO
+    /// tells it on a computer; for the one inside the app it is written before the start, when this device isn't on that network.</summary>
+    public static void SetSubnet(string folder, IReadOnlyList<IPAddress> addresses)
+    {
+        var file = Path.Combine(folder, "settings.json");
+        try
+        {
+            JsonObject? kept = null;
+            try { if (File.Exists(file)) kept = JsonNode.Parse(File.ReadAllText(file)) as JsonObject; } catch (JsonException) { }
+            kept ??= new JsonObject();
+            int[] now = { 192, 168, 5 };
+            if (kept["subnet"] is JsonArray { Count: 3 } a) for (int i = 0; i < 3; i++) if (a[i] is JsonValue v && v.TryGetValue(out int n)) now[i] = n;
+            var ours = addresses.Select(x => x.GetAddressBytes()).ToList();
+            if (ours.Count == 0 || ours.Any(b => b[0] == now[0] && b[1] == now[1] && b[2] == now[2])) return;
+            kept["subnet"] = new JsonArray((int)ours[0][0], (int)ours[0][1], (int)ours[0][2]);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(file, kept.ToJsonString());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { Debug.WriteLine($"[TaskController] {ex.Message}"); }
+    }
+
+    // Cable and Wi-Fi: private addresses, not the phone network's or a VPN's.
+    private static List<IPAddress> LocalAddresses()
+    {
+        try
+        {
+            return NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus != OperationalStatus.Down && !new[] { "lo", "rmnet", "ccmni", "tun", "ppp", "dummy", "p2p" }.Any(x => n.Name.StartsWith(x, StringComparison.Ordinal)))
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(u => u.Address)
+                .Where(x => x.AddressFamily == AddressFamily.InterNetwork && x.GetAddressBytes() is var b
+                    && (b[0] == 10 || (b[0] == 192 && b[1] == 168) || (b[0] == 172 && b[1] is >= 16 and < 32))).ToList();
+        }
+        catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException) { return new(); }
+    }
+
     private static string? FindProgram(Settings s)
     {
         if (s.Program.Length > 0) return File.Exists(s.Program) ? s.Program : null;
+        if (Bundled is { } bundled) return File.Exists(bundled) ? bundled : null;
         var exe = OperatingSystem.IsWindows() ? ProgramName + ".exe" : ProgramName;
         var folders = new List<string> { Path.Combine(AppContext.BaseDirectory, ProgramName), AppContext.BaseDirectory };
         if (OperatingSystem.IsWindows())

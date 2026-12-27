@@ -202,7 +202,7 @@ public class IsobusToolTests
         File.SetLastWriteTimeUtc(Path.Combine(folder, "L.ddop"), DateTime.UtcNow.AddSeconds(name + (ulong)_now / 1000));
     }
 
-    private void Run(IsobusToolService s, int sections, int ms = 4000)
+    private void Run(IsobusToolService s, int sections, int ms = 4000, Action<int>? before = null)
     {
         for (int t = 0; t < ms; t += 500)
         {
@@ -210,6 +210,7 @@ public class IsobusToolTests
             var data = new byte[8 + (sections + 7) / 8];
             data[0] = 0x80; data[1] = 0x81; data[2] = 0x80; data[3] = 0xF0; data[4] = (byte)(2 + (sections + 7) / 8); data[6] = (byte)sections;
             _udp.DataReceived += Raise.EventWith(new UdpDataReceivedEventArgs { Data = data, PGN = 0xF0 });
+            before?.Invoke(t / 500);
             s.Tick();
         }
     }
@@ -356,8 +357,12 @@ public class IsobusToolTests
         {
             for (int i = 0; i < 16; i++) { Say(numbers[i], 134, x[i < 8 ? i : 15 - i]); Say(numbers[i], 135, -16875 + 2250 * i); Say(numbers[i], 67, 2250); }
         }
-        Pattern(Yara);
         var s = Service();
+        // It says its places over and over while it connects, some still wrong: no tool yet.
+        Run(s, 16, 6000, i => { Pattern(Yara); Say(numbers[3], 135, i % 2 == 0 ? 0 : 500); });
+        Assert.That(s.StateJson(), Does.Contain("\"link\":\"reading\""));
+        Assert.That(Directory.GetFiles(_dir, "ZA-TS*.json", SearchOption.AllDirectories), Is.Empty);
+        Pattern(Yara);
         Run(s, 16);
         Assert.That((_store.NumSections, _store.ActualToolWidth, _store.Tool.Offset, _store.Tool.WorkingPointFromHitch), Is.EqualTo((16, 36.0, 0.0, 0.0)));
         Assert.That(SectionShift.Ahead, Has.Length.EqualTo(16));

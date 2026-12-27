@@ -108,3 +108,6 @@ harness-out/
 
 # Python bytecode (Tools/harness-round/tests)
 __pycache__/
+
+# AOG-TaskController for Android, built by Tests/ludo/tc_android.sh (lud86 fork)
+Platforms/AgOpenWeb.Android/tc/
