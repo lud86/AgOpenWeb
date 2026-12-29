@@ -186,7 +186,7 @@ public class ToolConfig : SettingsObject
     // A trailed implement whose axle steers itself into the tractor's track, and the most its wheels turn, in degrees
     // (lud86 fork).
     private bool _isSteeredAxle;
-    public bool IsSteeredAxle { get => _isSteeredAxle; set => Set(ref _isSteeredAxle, value); }
+    public bool IsSteeredAxle { get => _isSteeredAxle; set => SetProperty(ref _isSteeredAxle, value); }
     private double _steeredAxleAngle = 25;
     public double SteeredAxleAngle { get => _steeredAxleAngle; set => Set(ref _steeredAxleAngle, value); }
 
