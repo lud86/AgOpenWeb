@@ -77,6 +77,9 @@ public interface ISectionControlService
     /// <returns>Left and right edge positions</returns>
     (Vec2 left, Vec2 right) GetSectionWorldPosition(int sectionIndex, Vec3 toolPosition, double toolHeading);
 
+    /// <summary>Where a section's product lands: as above, moved by a spreader's curved pattern (lud86 fork).</summary>
+    (Vec2 left, Vec2 right) GetSectionWorkPosition(int sectionIndex, Vec3 toolPosition, double toolHeading) => GetSectionWorldPosition(sectionIndex, toolPosition, toolHeading);
+
     /// <summary>
     /// Set manual section state
     /// </summary>

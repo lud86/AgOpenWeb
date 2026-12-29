@@ -30,6 +30,38 @@ public sealed record ImplementPool(ulong Name, string Designator, int Connector,
 
     public int SectionCount => Booms.Sum(b => b.Sections.Count);
 
+    // ---- Any of its elements, by number ----
+
+    private IReadOnlyList<Element> Elements { get; init; } = Array.Empty<Element>();
+    private Element? Find(int number) => Elements.FirstOrDefault(e => e.Number == number);
+    private Element? ParentOf(Element e) => e.Parent == 0 || e.Parent == e.Id ? null : Elements.FirstOrDefault(o => o.Id == e.Parent);
+    public bool Knows(int number) => Find(number) != null;
+    public string NameOf(int number) => Find(number)?.Name ?? "";
+    /// <summary>Its place in the description.</summary>
+    public int OrderOf(int number) { for (int i = 0; i < Elements.Count; i++) if (Elements[i].Number == number) return i; return int.MaxValue; }
+    public int DepthOf(int number) { int n = 0; for (var e = Find(number); e != null && n < 20; e = ParentOf(e)) n++; return n; }
+    /// <summary>It is a part, however far down, of the other.</summary>
+    public bool IsWithin(int number, int of)
+    {
+        var e = Find(number);
+        for (int n = 0; e != null && n < 20; n++) { e = ParentOf(e); if (e != null && e.Number == of) return true; }
+        return false;
+    }
+    /// <summary>The sections an element works for, by their order in the booms: its own, or, for a bin or anything else
+    /// without sections, those of what it is a part of. An implement without sections counts as one.</summary>
+    public IReadOnlyList<int> Covers(int number)
+    {
+        if (SectionCount == 0) return new[] { 0 };
+        var all = Booms.SelectMany(b => b.Sections).Select(s => s.Number).ToList();
+        var e = Find(number);
+        for (int n = 0; e != null && n < 20; e = ParentOf(e), n++)
+        {
+            var its = Enumerable.Range(0, all.Count).Where(i => all[i] == e.Number || IsWithin(all[i], e.Number)).ToList();
+            if (its.Count > 0 || e.Type == TypeSection) return its;
+        }
+        return Array.Empty<int>();
+    }
+
     private sealed record Element(int Id, int Type, string Name, int Number, int Parent, int[] Children);
 
     /// <exception cref="InvalidDataException">Not a pool, or one cut short.</exception>
@@ -109,7 +141,7 @@ public sealed record ImplementPool(ulong Name, string Designator, int Connector,
         var connector = elements.FirstOrDefault(e => e.Type == TypeConnector);
         int kind = 0;
         foreach (var e in elements) if (Value(e, ConnectorType) is int c) { kind = c; break; }
-        return new ImplementPool(name, designator.Trim('\0', ' '), kind, connector == null ? null : Value(connector, OffsetX), booms, connector?.Number ?? -1);
+        return new ImplementPool(name, designator.Trim('\0', ' '), kind, connector == null ? null : Value(connector, OffsetX), booms, connector?.Number ?? -1) { Elements = elements };
     }
 
     private static InvalidDataException Bad() => new("Not an implement description");

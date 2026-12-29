@@ -268,6 +268,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
     private static void FromBus(uint id, ReadOnlySpan<byte> data, bool extended)
     {
         LiveGeometry.Shared.Heard(id, data, extended);
+        if (extended) LiveRates.Shared.Heard(id, data);
         LocalIsoBridge.Shared.ToClients(id, data, extended);
     }
 

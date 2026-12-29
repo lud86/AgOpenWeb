@@ -83,7 +83,7 @@ jobs:
       - name: Tester les modifications du fork
         if: steps.merge.outputs.build == 'true'
         run: |
-          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService|RateMapTests|IsobusToolTests|TaskControllerLauncherTests|LocalIsoBridgeTests|SectionShiftTests|SectionControl|SteeredAxleTests|ToolPosition|ToolProfile|IsobusTaskController"
+          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService|RateMapTests|AppliedMapTests|IsobusToolTests|TaskControllerLauncherTests|LocalIsoBridgeTests|SectionShiftTests|SectionControl|SteeredAxleTests|ToolPosition|ToolProfile|IsobusTaskController"
           dotnet test Tests/AgOpenWeb.RemoteServer.Tests/ -p:DesktopOnly=true
 
       - name: Essayer le choix de dossier dans l'application

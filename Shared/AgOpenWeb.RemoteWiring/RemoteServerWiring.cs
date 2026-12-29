@@ -283,6 +283,7 @@ public static partial class RemoteServerWiring
                                     return;
                                 case "field.deleteApplied": // Tier-1; browser already confirmed
                                     vm.DeleteAppliedAreaConfirmed();
+                                    if (vm.IsFieldOpen) RateMapRemote.Cleared(); // lud86 fork
                                     return;
                                 case "field.importTracks": // arg = source field name (Tier-1)
                                     if (vm.ImportTracksFromFieldCommand?.CanExecute(arg) == true)
@@ -734,7 +735,7 @@ public static partial class RemoteServerWiring
                                 case "app.setLanguage":
                                     if (vm.SetLanguageCommand?.CanExecute(arg) == true) vm.SetLanguageCommand.Execute(arg);
                                     return;
-                                case var rate when rate.StartsWith("ratemap.", StringComparison.Ordinal):
+                                case var rate when rate.StartsWith("ratemap.", StringComparison.Ordinal) || rate.StartsWith("applied.", StringComparison.Ordinal):
                                     RateMapRemote.Command(rate, arg);
                                     return;
                                 case "isotool.use": case "isotool.update": case "tcrun.auto": case "tcrun.address":

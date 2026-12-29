@@ -85,6 +85,10 @@ public sealed partial class IsobusToolService : IDisposable
 
     public void Start() => _timer ??= new Timer(_ => { try { Tick(); } catch (Exception ex) { Debug.WriteLine($"[IsobusTool] {ex}"); } }, null, 500, 500);
 
+    /// <summary>The implement whose tool is in use, section n of the one being section n of the other; else null.</summary>
+    public ImplementPool? InUsePool { get { lock (_lock) return InUse() && _found!.Layout.Map == null ? _found.Pool : null; } }
+    public LiveGeometry Said => _live;
+
     public void Dispose()
     {
         _timer?.Dispose();

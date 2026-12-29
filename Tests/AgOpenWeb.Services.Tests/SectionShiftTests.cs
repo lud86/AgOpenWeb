@@ -124,7 +124,7 @@ public class SectionShiftTests
     public void A_field_shorter_than_the_distance_between_both_lines_is_not_opened_for_nothing()
     {
         var service = Field(0, out _, from: 0, to: 10);
-        SectionShift.Set(new[] { -21.0, -21.0 }, new[] { -8.0, -8.0 });
+        SectionShift.Set(new[] { -8.0, -8.0 }, new[] { -21.0, -21.0 });
         Assert.That(Drive(service).On, Is.NaN);
     }
 
@@ -134,9 +134,10 @@ public class SectionShiftTests
         var service = Field(0, out _);
         SectionShift.SetTimes((1.0, 0.5));
         var asked = Drive(service, commanded: true);
-        // 2.5 m/s: asked 2.5 m before the field's start and 1.25 m before its end
-        Assert.That(asked.On, Is.EqualTo(-2.5).Within(0.6));
+        // 2.5 m/s: asked to close 1.25 m before the field's end; asked to open 2.5 m before it counts as open
         Assert.That(asked.Off, Is.EqualTo(98.75).Within(0.6));
+        service = Field(0, out _);
+        Assert.That(Drive(service).On - asked.On, Is.EqualTo(2.5).Within(0.6));
     }
 
     [Test]

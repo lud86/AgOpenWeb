@@ -79,6 +79,7 @@ public sealed partial class RemoteServerHost
         var frames = new List<byte[]>();
         while (_heldToasts.TryDequeue(out var message)) frames.Add(WireCodec.EncodeToast(message));
         if (RateMap is { } rateMap) frames.Add(WireCodec.EncodeRateMap(rateMap.State()));
+        if (Applied is { } applied) frames.Add(WireCodec.EncodeForkJson(202, applied.State()));
         if (IsobusTool is { } isobusTool) frames.Add(WireCodec.EncodeForkJson(201, isobusTool()));
         return frames;
     }
@@ -529,6 +530,7 @@ public sealed partial class RemoteServerHost
                  AgOpenWeb.Services.BugReport.BugReportAttachments.Remove(path, name)))));
 
         MapRateMap(server, authority);
+        MapApplied(server);
 
         await server.StartAsync().ConfigureAwait(false);
         _broadcaster.Start(BroadcastLoop);

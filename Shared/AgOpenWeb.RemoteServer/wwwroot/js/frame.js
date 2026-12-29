@@ -14,6 +14,7 @@ function renderSkia(canvas, rp) {
   drawImagerySk(canvas); // imagery overlays the ground where present
   RateMap.draw(canvas); // prescription map, under the worked area (js/rate-map.js)
   drawCoverageSk(canvas);
+  Applied.draw(canvas); // the worked area in the colours of the rate applied (js/applied.js, lud86 fork)
   drawCoverageEdgeSk(canvas); // crisp vector perimeter over the raster (server-fed)
   drawGridSk(canvas);
   const outOfBounds = !!(tick && tick.op && tick.op.outOfBounds); // #494

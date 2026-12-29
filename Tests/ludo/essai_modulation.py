@@ -190,6 +190,34 @@ try:
             nappe(7096, 2.54e-5); attendre('autre engrais : nappe plus proche', lambda: abs((it().get('ahead') or [0]*8)[7] + 15.3) < .2); page.wait_for_timeout(1500); shot(page, 'nappe2')
             nappe(7096, 2.54e-5, 2750); attendre('bordure : 4 m de plus à gauche', lambda: it().get('sides') == {'left': 22, 'right': 18} and not it()['changed'] and abs(page.evaluate('scene.toolSections[0].left') + 22) < .01); page.wait_for_timeout(2500); shot(page, 'bordure')
             nappe(7096, 2.54e-5); attendre('bordure arrêtée', lambda: 'sides' not in it() and abs(page.evaluate('scene.toolSections[0].left') + 18) < .01)
+            # Les points d'ouverture (30) et de fermeture (4) de l'engrais, les temps, et la dose dite chaque seconde de chaque côté
+            page.evaluate("() => { const a=Applied.state; Applied.state=x=>{window.__ap=JSON.stringify(x); a(x)}; }"); ap = lambda: json.loads(page.evaluate('window.__ap||"{}"'))
+            dit = lambda el, ddi, v: can.send(struct.pack('<IB3x8s', 0x8CCB8100 | adr, 8, bytes([el << 4 & 255 | 3, el >> 4]) + struct.pack('<Hi', ddi, v)))
+            point = lambda n, v: can.send(struct.pack('<IB3x8s', 0x9CE72600 | adr, 8, bytes([0xA8]) + struct.pack('<HBi', n, 255, v)))
+            for d in ((2, 134, -14750), (2, 226, 2000), (2, 205, 1000), (2, 206, 1010)): dit(*d)
+            point(347, 300); point(348, 1040)
+            attendre('ligne d’ouverture à 12,75 m, de fermeture à 14,75 m', lambda: it().get('lines') == {'on': 12.75, 'off': 14.75} and it()['delays'].get('useOn') == 1)
+            doses_ep = [20000, 15000]; parle = True
+            def dire():
+                while parle:
+                    for el, v in ((2, sum(doses_ep)//2), (21, doses_ep[0]), (22, doses_ep[1])): dit(el, 7, v)
+                    time.sleep(1)
+            threading.Thread(target=dire, daemon=True).start()
+            attendre('carte appliquée : ça s’enregistre', lambda: ap().get('count', 0) > 5, 40)
+            page.wait_for_timeout(5000); doses_ep[:] = [30000, 25000]; page.wait_for_timeout(9000)
+            assert ap()['unit'] == 'kg/ha' and ap()['scale']['count'] >= 3, ap(); print('OK   échelle', ap()['scale'], 'totaux', ap()['totals'])
+            assert page.locator('#applied-legend').is_visible(); shot(page, 'applique'); page.locator('#applied-legend').click(); page.wait_for_timeout(500)
+            page.get_by_text('Exporter (shapefile)', exact=True).click(); attendre('export', lambda: ap().get('said') == 'exported'); page.wait_for_timeout(500); shot(page, 'applique2')
+            shp = next((data/'AgOpenWeb').rglob('applied/en-cours_*.shp')); r = shapefile.Reader(str(shp)); x, y = Transformer.from_crs(4326, 2154, always_xy=True).transform(*r.shape(0).points[0])
+            assert 150 < x-X < 400 and -30 < y-Y < 230 and {round(q['DOSE']) for q in r.records()} >= {200, 150, 300, 250}, (x-X, y-Y, r.record(0)); print('OK   shapefile relu,', len(r), 'bandes')
+            page.evaluate("lnCloseAll(); lnOpen('toolcfg', 'ln-vehicle', () => populateToolCfg(true))"); page.locator('[data-tab="tcs-timing"]').click(); page.wait_for_timeout(500); assert page.locator('#tc-isotimes').is_visible(); shot(page, 'temps')
+            page.locator('[data-tab="tcs-sections"]').click(); page.wait_for_timeout(500); shot(page, 'tolerances')
+            page.locator('[data-tab="tcs-type"]').click(); send('config.set|tool.type:trailing'); send('config.set|tool.isSteeredAxle:1'); page.wait_for_timeout(500); page.locator('[data-tab="tcs-hitch"]').click(); page.wait_for_timeout(500); shot(page, 'essieu')
+            assert page.locator('[data-key="tool.steeredAxleAngle"]').is_visible(); send('config.set|tool.isSteeredAxle:0'); send('config.set|tool.type:rear'); page.evaluate('lnCloseAll()')
+            page.evaluate("RateMap.state({tool:true,other:false,field:true,dosers:[['1','Zones d’épandage'],['2','Zones d’épandage gauche'],['3','Zones d’épandage droite']].map(([k,n]) => ({key:'AA-'+k+'-6',name:n,tool:'ZA-TS',state:0,ours:false,applying:false,on:false,notice:'',version:0,units:['kg/ha'],unit:'kg/ha',percent:100,manual:0,noValue:'Last'}))})"); page.evaluate("RateMap.open('')"); page.wait_for_timeout(300)
+            assert page.locator('#rm-tab-AA-1-6').inner_text().startswith('Les deux côtés') and page.locator('#rm-tab-AA-3-6').inner_text().startswith('Droite'); shot(page, 'cotes'); page.evaluate('lnCloseAll()')
+            avant = ap()['count']; send('field.deleteApplied'); attendre('surface effacée : carte rangée', lambda: ap()['count'] < avant and [q for q in (data/'AgOpenWeb').rglob('applied/2*.txt')])
+            page.wait_for_timeout(4000); parle = False; send('field.close'); attendre('champ fermé : carte gardée', lambda: ap()['count'] == 0 and ap()['tool'] == '' and [q for q in (data/'AgOpenWeb').rglob('applied/en-cours_*.shp')])
     if LANCE:
         assert ('--can_channel=127.0.0.1' if MODE == 'aow' else '--can_channel=vcan0') in subprocess.run(['ps', 'axww'], capture_output=True, text=True).stdout
         assert not subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; ps[0].send_signal(2); ps[0].wait(30); time.sleep(1)

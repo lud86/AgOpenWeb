@@ -369,6 +369,9 @@ public class SectionControlService : ISectionControlService
         return new Vec2(toolPosition.Easting + cos * across + sin * ahead, toolPosition.Northing - sin * across + cos * ahead);
     }
 
+    public (Vec2 left, Vec2 right) GetSectionWorkPosition(int sectionIndex, Vec3 toolPosition, double toolHeading)
+        => sectionIndex < 0 || sectionIndex >= _sectionStates.Length ? (default, default) : PaintEdges(sectionIndex, toolPosition, toolHeading);
+
     // Painted up to the closing line, from the line furthest behind.
     private (Vec2 Left, Vec2 Right) PaintEdges(int index, Vec3 toolPosition, double heading)
     {

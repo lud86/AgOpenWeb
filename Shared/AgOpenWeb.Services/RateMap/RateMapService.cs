@@ -539,6 +539,12 @@ public sealed class RateMapService : IDisposable
         MeetDosers();
     }
 
+    /// <summary>What the maps ask for now: the doser's element, the setpoint's DDI and the dose in that DDI's own steps.</summary>
+    public IReadOnlyList<(int Element, int Ddi, double Steps)> Asked()
+    {
+        lock (_lock) return _dosers.Values.Where(d => d.On && d.Now != null && d.Target != null).Select(d => (d.Now!.Number, d.Ddi, d.Target!.Value * d.Unit.Steps)).ToList();
+    }
+
     // ---- For the screens ----
 
     /// <summary>A doser's zones for drawing, in field metres; "[]" without a map.</summary>

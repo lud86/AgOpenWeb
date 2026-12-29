@@ -62,6 +62,9 @@ internal static class IsobusToolRemote
         };
     }
 
+    /// <summary>The implement whose tool is in use, its address on the bus and the tool's name.</summary>
+    public static (ImplementPool? Pool, byte? Address) InUse() => _service is { } s && s.InUsePool is { } p ? (p, s.Said.AddressOf(p)) : (null, null);
+
     public static void Command(string cmd, string arg)
     {
         if (cmd.StartsWith("tcrun.", StringComparison.Ordinal)) _launcher?.Command(cmd, arg); else _service?.Command(cmd);

@@ -26,7 +26,7 @@ public class IsobusToolTests
 {
     // ---- A description, as the implement sends it ----
 
-    private sealed class Pool
+    internal sealed class Pool
     {
         private readonly MemoryStream _b = new();
         private int _id = 1, _number;
@@ -431,7 +431,7 @@ public class IsobusToolTests
         {
             for (int i = 0; i < 2; i++) { Say(3 + i, 134, -15000 - 1000 * i); Say(3 + i, 135, i == 0 ? -9000 : 9000); Say(3 + i, 67, 18000); }
             Say(2, 134, (int)(-furthest * 1000)); Say(2, 226, (int)Math.Round(Math.Abs(opens - closes) * 1000));
-            Say(2, 205, 1000); Say(2, 206, 1300);
+            Say(2, 205, 1000); Say(2, 206, 1010); // no distance in them: only the points tell
         }
         void Point(int number, double m, int plus)
         {
@@ -446,7 +446,7 @@ public class IsobusToolTests
         Run(s, 2, 1000);
         // the sections: 15 and 16 m behind; the middle, 16 m, is where the lines are
         Assert.That((SectionShift.OpenOf(1), SectionShift.Of(1), SectionShift.OpenOf(0), SectionShift.Of(0)), Is.EqualTo((-opens, -closes, 1 - opens, 1 - closes)));
-        Assert.That(SectionShift.Times, Is.EqualTo((1.0, 1.0)), "the longer time holds the distance");
+        Assert.That(SectionShift.Times, Is.EqualTo((1.0, 1.0)), "the shorter one");
         Assert.That(s.StateJson(), Does.Contain("\"lines\""));
 
         // Another start: the points are not said again, the same pattern is known.
@@ -457,6 +457,22 @@ public class IsobusToolTests
         // Another fertiliser whose points aren't known: one line again.
         Say(2, 134, -30000); Run(s, 2, 1000);
         Assert.That((SectionShift.Opens, SectionShift.Times), Is.EqualTo(((double[]?)null, ((double, double)?)null)));
+    }
+
+    [TestCase(1000, 1300, 21.75, 20.75)] // the longer time is to close: that line is the one ahead
+    [TestCase(1300, 1000, 20.75, 21.75)]
+    [TestCase(1000, 1050, null, null)]   // said before the fertiliser changed: 20 m/s
+    public void A_spreaders_lines_are_told_by_its_times_when_its_points_are_not_said(int on, int off, double? opens, double? closes)
+    {
+        var p = new Pool(7, "ZA-TS");
+        int root = p.Element(1, "d", 0);
+        p.Element(6, "c", root, (157, 3));
+        int half = p.Element(2, "f", root);
+        for (int i = 0; i < 2; i++) p.Element(4, "s", half);
+        var pool = ImplementPool.Parse(p.Bytes);
+        _live.Heard(0x18EEFFA0, BitConverter.GetBytes(7UL), true);
+        Say(2, 134, -21750); Say(2, 226, 1000); Say(2, 205, on); Say(2, 206, off);
+        Assert.That(_live.TimedLines(pool), Is.EqualTo(opens is { } o ? new LiveGeometry.Lines(o, closes!.Value) : (LiveGeometry.Lines?)null));
     }
 
     [Test]

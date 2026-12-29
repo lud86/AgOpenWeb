@@ -152,6 +152,9 @@ public sealed class LiveGeometry
         }
     }
 
+    /// <summary>Its address on the bus; null while it isn't known.</summary>
+    public byte? AddressOf(ImplementPool pool) { lock (_lock) return Address(pool); }
+
     // Its claim came before the app listened: then the one address that speaks of its first section.
     private byte? Address(ImplementPool pool)
     {
