@@ -88,5 +88,12 @@
   "XTE Chart": "Graph. XTE",
   "YouTube Tutorials": "Tutoriels YouTube",
   "Zero Roll": "Calibrer",
-  "Zones": "Surf."
+  "Zones": "Surf.",
+  "Self-steering axle": "Essieu suiveur",
+  "Largest wheel angle (°)": "Angle maxi des roues (°)",
+  "Opening correction (ms)": "Correction ouverture (ms)",
+  "Closing correction (ms)": "Correction fermeture (ms)",
+  "Coverage to close (%)": "Couverture pour fermer (%)",
+  "Outer sections: tolerance on worked ground": "Tronçons extérieurs : tolérance sur le déjà fait",
+  "Outer sections: tolerance at the boundary": "Tronçons extérieurs : tolérance en bordure"
 }

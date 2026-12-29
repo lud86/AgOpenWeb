@@ -400,6 +400,99 @@ public class IsobusToolTests
         Assert.That(SectionShift.Ahead, Is.Null, "the implement is gone");
     }
 
+    // Ludovic's sprayer: a Müller computer that says no coupling type, its axle 5.15 m behind the coupling, the boom 2 m
+    // behind the axle.
+    [Test]
+    public void A_sprayer_without_a_coupling_type_but_with_a_drawbar_is_towed()
+    {
+        var p = new Pool(9, "Arland");
+        int root = p.Element(1, "d", 0);
+        p.Element(6, "c", root, (157, 0), (134, 5150));
+        p.Boom(root, "Rampe", -2000, Enumerable.Repeat(3000, 12).ToArray());
+        var l = Layout(p);
+        Assert.That((l.Mount, l.TrailingHitch, l.ToolToPivot), Is.EqualTo(("trailing", 5.15, 2.0)));
+    }
+
+    // Its opening and closing points on the terminal's page (Yara: 39 and -2, ICL TSP: 36 and 0, ICS KCL: 30 and 4), the
+    // boom's place and the working length to the task controller.
+    [TestCase(39.0, -2.0, 21.75, 20.75)]
+    [TestCase(30.0, 4.0, 12.75, 14.75)]
+    public void A_spreaders_lines_come_from_its_switching_points(double on, double off, double opens, double closes)
+    {
+        var p = new Pool(7, "ZA-TS");
+        int root = p.Element(1, "d", 0);
+        p.Element(6, "c", root, (157, 3));
+        int half = p.Element(2, "f", root);
+        for (int i = 0; i < 2; i++) p.Element(4, "s", half);
+        File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "tc", "7")).FullName, "L.ddop"), p.Bytes);
+        double furthest = Math.Max(opens, closes);
+        _live.Heard(0x18EEFFA0, BitConverter.GetBytes(7UL), true);
+        void Places()
+        {
+            for (int i = 0; i < 2; i++) { Say(3 + i, 134, -15000 - 1000 * i); Say(3 + i, 135, i == 0 ? -9000 : 9000); Say(3 + i, 67, 18000); }
+            Say(2, 134, (int)(-furthest * 1000)); Say(2, 226, (int)Math.Round(Math.Abs(opens - closes) * 1000));
+            Say(2, 205, 1000); Say(2, 206, 1300);
+        }
+        void Point(int number, double m, int plus)
+        {
+            var d = new byte[8]; d[0] = 0xA8; d[3] = 0xFF;
+            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(1), (ushort)number); BinaryPrimitives.WriteInt32LittleEndian(d.AsSpan(4), (int)(m * 10) + plus);
+            _live.Heard(0x1CE726A0, d, true);
+        }
+        Places();
+        var s = Service(); Run(s, 2, 6000);
+        Assert.That(SectionShift.Opens, Is.Null, "not said yet");
+        Point(347, on, 0); Point(348, off, 1000);
+        Run(s, 2, 1000);
+        // the sections: 15 and 16 m behind; the middle, 16 m, is where the lines are
+        Assert.That((SectionShift.OpenOf(1), SectionShift.Of(1), SectionShift.OpenOf(0), SectionShift.Of(0)), Is.EqualTo((-opens, -closes, 1 - opens, 1 - closes)));
+        Assert.That(SectionShift.Times, Is.EqualTo((1.0, 1.0)), "the longer time holds the distance");
+        Assert.That(s.StateJson(), Does.Contain("\"lines\""));
+
+        // Another start: the points are not said again, the same pattern is known.
+        s.Dispose(); _live = new LiveGeometry(() => _now);
+        _live.Heard(0x18EEFFA0, BitConverter.GetBytes(7UL), true); Places();
+        s = Service(); Run(s, 2, 6000);
+        Assert.That(SectionShift.OpenOf(1), Is.EqualTo(-opens));
+        // Another fertiliser whose points aren't known: one line again.
+        Say(2, 134, -30000); Run(s, 2, 1000);
+        Assert.That((SectionShift.Opens, SectionShift.Times), Is.EqualTo(((double[]?)null, ((double, double)?)null)));
+    }
+
+    [Test]
+    public void A_sprayers_times_are_used_with_the_operators_corrections()
+    {
+        Write(7, Eight);
+        _live.Heard(0x18EEFFA0, BitConverter.GetBytes(7UL), true);
+        var s = Service(); Run(s, 8);
+        Assert.That(SectionShift.Times, Is.Null);
+        Say(2, 205, 1000); Say(2, 206, 500); Run(s, 8, 1000);
+        Assert.That(SectionShift.Times, Is.EqualTo((1.0, 0.5)));
+        _store.Tool.OnCorrection = 200; _store.Tool.OffCorrection = -100; Run(s, 8, 500);
+        Assert.That(SectionShift.Times, Is.EqualTo((1.2, 0.4)));
+        _store.Tool.OffCorrection = 1500; Run(s, 8, 500);
+        Assert.That(SectionShift.Times, Is.EqualTo((1.2, 1.2)), "never further ahead to close than to open");
+        _store.ActiveToolProfileName = "Charrue"; Run(s, 8, 500);
+        Assert.That(SectionShift.Times, Is.Null);
+    }
+
+    [Test]
+    public void A_known_implements_tool_is_picked_when_it_claims_its_address()
+    {
+        Write(7, Eight);
+        Run(Service(), 8);
+        _store.ActiveToolProfileName = "Default";
+        _live = new LiveGeometry(() => _now);
+        var s = Service();
+        s.Tick();
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Default"));
+        _live.Heard(0x18EEFFA0, BitConverter.GetBytes(7UL), true);
+        s.Tick(); // no task controller heard yet
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Semoir 6-m"));
+        _store.ActiveToolProfileName = "Charrue"; s.Tick();
+        Assert.That(_store.ActiveToolProfileName, Is.EqualTo("Charrue"), "once only: the operator chose another");
+    }
+
     [Test]
     public void Without_the_description_the_screen_says_so()
     {

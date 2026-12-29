@@ -174,6 +174,13 @@ public static partial class RemoteServerWiring
             case "tool.lookAheadOn": if (D(out var t5)) tool.LookAheadOnSetting = t5; return;
             case "tool.lookAheadOff": if (D(out var t6)) tool.LookAheadOffSetting = t6; return;
             case "tool.turnOffDelay": if (D(out var t7)) tool.TurnOffDelay = t7; return;
+            case "tool.onCorrection": if (I(out var tl1)) tool.OnCorrection = tl1; return;
+            case "tool.offCorrection": if (I(out var tl2)) tool.OffCorrection = tl2; return;
+            case "tool.overlapTolerance": if (D(out var tl3)) tool.OverlapTolerance = tl3; return;
+            case "tool.boundaryTolerance": if (D(out var tl4)) tool.BoundaryTolerance = tl4; return;
+            case "tool.closeCoverage": if (I(out var tl5)) tool.CloseCoverage = tl5; return;
+            case "tool.isSteeredAxle": tool.IsSteeredAxle = B(); return;
+            case "tool.steeredAxleAngle": if (D(out var tl6)) tool.SteeredAxleAngle = tl6; return;
             case "tool.offset": if (D(out var t8)) tool.Offset = t8; return;
             case "tool.overlap": if (D(out var t9)) tool.Overlap = t9; return;
             case "tool.trailingToolToPivotLength": if (D(out var t10)) tool.TrailingToolToPivotLength = t10; return;

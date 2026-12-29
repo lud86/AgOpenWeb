@@ -147,6 +147,13 @@ public static class ToolProfileJsonService
                 LookAheadOn = store.Tool.LookAheadOnSetting,
                 LookAheadOff = store.Tool.LookAheadOffSetting,
                 TurnOffDelay = store.Tool.TurnOffDelay,
+                OnCorrection = store.Tool.OnCorrection,
+                OffCorrection = store.Tool.OffCorrection,
+                OverlapTolerance = store.Tool.OverlapTolerance,
+                BoundaryTolerance = store.Tool.BoundaryTolerance,
+                CloseCoverage = store.Tool.CloseCoverage,
+                IsSteeredAxle = store.Tool.IsSteeredAxle,
+                SteeredAxleAngle = store.Tool.SteeredAxleAngle,
                 DefaultSectionWidth = store.Tool.DefaultSectionWidth,
                 SlowSpeedCutoff = store.Tool.SlowSpeedCutoff,
                 CoverageMargin = store.Tool.CoverageMargin,
@@ -228,6 +235,13 @@ public static class ToolProfileJsonService
         store.Tool.LookAheadOnSetting = dto.Tool?.LookAheadOn ?? Models.Configuration.ToolConfig.DefaultLookAheadOn;
         store.Tool.LookAheadOffSetting = dto.Tool?.LookAheadOff ?? Models.Configuration.ToolConfig.DefaultLookAheadOff;
         store.Tool.TurnOffDelay = dto.Tool?.TurnOffDelay ?? 0.0;
+        store.Tool.OnCorrection = dto.Tool?.OnCorrection ?? 0;
+        store.Tool.OffCorrection = dto.Tool?.OffCorrection ?? 0;
+        store.Tool.OverlapTolerance = dto.Tool?.OverlapTolerance ?? 0;
+        store.Tool.BoundaryTolerance = dto.Tool?.BoundaryTolerance ?? 0;
+        store.Tool.CloseCoverage = dto.Tool?.CloseCoverage ?? 100;
+        store.Tool.IsSteeredAxle = dto.Tool?.IsSteeredAxle ?? false;
+        store.Tool.SteeredAxleAngle = dto.Tool?.SteeredAxleAngle ?? 25;
         store.Tool.MinCoverage = dto.Tool?.MinCoverage ?? 100;
         store.Tool.IsMultiColoredSections = dto.Tool?.IsMultiColoredSections ?? false;
         // Single-color coverage: default matches the in-memory ToolConfig
@@ -365,6 +379,13 @@ public static class ToolProfileJsonService
         public double LookAheadOn { get; set; }
         public double LookAheadOff { get; set; }
         public double TurnOffDelay { get; set; }
+        public int? OnCorrection { get; set; }
+        public int? OffCorrection { get; set; }
+        public double? OverlapTolerance { get; set; }
+        public double? BoundaryTolerance { get; set; }
+        public int? CloseCoverage { get; set; }
+        public bool? IsSteeredAxle { get; set; }
+        public double? SteeredAxleAngle { get; set; }
         public double? DefaultSectionWidth { get; set; }
         public double? SlowSpeedCutoff { get; set; }
         public double? CoverageMargin { get; set; }

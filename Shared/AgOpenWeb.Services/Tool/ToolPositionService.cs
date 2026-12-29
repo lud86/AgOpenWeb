@@ -149,7 +149,7 @@ public class ToolPositionService : IToolPositionService
             switch (mount)
             {
                 case ToolMount.TBT: CalculateTBTToolPosition(vehicleHeading, tool); break;
-                case ToolMount.Trailing: CalculateTrailingToolPosition(vehicleHeading, tool); break;
+                case ToolMount.Trailing: CalculateTrailingToolPosition(vehiclePivot, vehicleHeading, tool); break;
                 default: CalculateFixedToolPosition(vehiclePivot, vehicleHeading, tool); break;
             }
 
@@ -179,7 +179,7 @@ public class ToolPositionService : IToolPositionService
     /// Trailing tool position - implements Torriem's algorithm.
     /// Tool heading calculated from movement vector.
     /// </summary>
-    private void CalculateTrailingToolPosition(double vehicleHeading, ToolConfig tool)
+    private void CalculateTrailingToolPosition(Vec3 vehiclePivot, double vehicleHeading, ToolConfig tool)
     {
         _startCounter++;
 
@@ -203,6 +203,8 @@ public class ToolPositionService : IToolPositionService
             return;
         }
         _lastHitchPos = _hitchPosition;
+
+        SteerAxle(vehiclePivot, vehicleHeading, jumpDx, jumpDy, tool);
 
         // Torriem's algorithm: calculate heading from movement
         // Tool heading = direction from current position toward hitch
@@ -243,6 +245,24 @@ public class ToolPositionService : IToolPositionService
         // Save for next frame
         _lastToolPivotPos = _toolPivotPosition;
         _lastHitchPos = _hitchPosition;
+    }
+
+    // An axle that steers itself into the tractor's track (lud86 fork); backwards it is locked straight, as a fixed one.
+    private readonly SteeredAxle _steeredAxle = new();
+    private double _along; // m driven forwards since the last turn round, within ±0.1: the receiver's jitter isn't driving
+    private bool _isBackwards;
+
+    private void SteerAxle(Vec3 tractor, double vehicleHeading, double dE, double dN, ToolConfig tool)
+    {
+        if (!tool.IsSteeredAxle) { if (_steeredAxle.IsFollowing) _steeredAxle.Reset(); return; }
+        _along = Math.Clamp(_along + dE * Math.Sin(vehicleHeading) + dN * Math.Cos(vehicleHeading), -0.1, 0.1);
+        if (_along <= -0.1) _isBackwards = true; else if (_along >= 0.1) _isBackwards = false;
+        if (_isBackwards) { _steeredAxle.Reset(); return; }
+        if (dE == 0 && dN == 0) return;
+        double e = _lastToolPivotPos.Easting, n = _lastToolPivotPos.Northing;
+        if (_steeredAxle.Follow(_hitchPosition.Easting, _hitchPosition.Northing, tractor.Easting, tractor.Northing,
+                tool.TrailingHitchLength, tool.SteeredAxleAngle * Math.PI / 180, ref e, ref n))
+            _lastToolPivotPos = new Vec3(e, n, _lastToolPivotPos.Heading);
     }
 
     /// <summary>

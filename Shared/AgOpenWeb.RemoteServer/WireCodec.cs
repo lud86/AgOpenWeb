@@ -443,6 +443,13 @@ public static class WireCodec
         w.Write((byte)(t.IsSteerSwitchEnabled ? 1 : 0));
         w.Write((byte)(t.IsSteerSwitchManualSections ? 1 : 0));
         w.Write(t.TotalWidth);         // f64
+        w.Write(t.OnCorrection);       // i32 (lud86 fork, to SteeredAxleAngle)
+        w.Write(t.OffCorrection);
+        w.Write(t.OverlapTolerance);   // f64
+        w.Write(t.BoundaryTolerance);
+        w.Write(t.CloseCoverage);      // i32
+        w.Write((byte)(t.IsSteeredAxle ? 1 : 0));
+        w.Write(t.SteeredAxleAngle);   // f64
         // U-Turn tab.
         var u = c.Uturn;
         w.Write(u.Style);              // i32

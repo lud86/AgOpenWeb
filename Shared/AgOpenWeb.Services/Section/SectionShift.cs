@@ -14,10 +14,11 @@ namespace AgOpenWeb.Services.Section;
 /// </summary>
 public static class SectionShift
 {
-    private static volatile double[]? _ahead;
+    // Both together, so that no reader takes the one of a fertiliser with the other of the next.
+    private static volatile Tuple<double[], double[]?>? _where;
 
-    public static double[]? Ahead => _ahead;
-    public static void Set(double[]? ahead) => _ahead = ahead;
+    public static double[]? Ahead => _where?.Item1;
+    public static void Set(double[]? ahead, double[]? opens = null) => _where = ahead == null ? null : Tuple.Create(ahead, opens);
 
     private static volatile (double Left, double Right)[]? _edges;
 
@@ -30,5 +31,23 @@ public static class SectionShift
         _edges = edges;
     }
 
-    public static double Of(int section) => _ahead is { } a && section < a.Length ? a[section] : 0;
+    private static volatile Tuple<double, double>? _times;
+
+    /// <summary>A spreader's own lines: it opens a section where this says, and closes it on <see cref="Ahead"/>. Null: one
+    /// line for both.</summary>
+    public static double[]? Opens => _where?.Item2;
+
+    /// <summary>The times in s that its sections take to open and to close, as the implement says them, corrected; they take
+    /// the place of the tool's look ahead. Null: the tool's settings.</summary>
+    public static (double On, double Off)? Times => _times is { } t ? (t.Item1, t.Item2) : null;
+    public static void SetTimes((double On, double Off)? times)
+    {
+        if (times == Times) return;
+        _times = times is { } t ? Tuple.Create(t.On, t.Off) : null;
+    }
+
+    /// <summary>Where a section opens; null when it opens where it closes.</summary>
+    public static double? OpenOf(int section) => Opens is { } o && section < o.Length ? o[section] : null;
+
+    public static double Of(int section) => Ahead is { } a && section < a.Length ? a[section] : 0;
 }

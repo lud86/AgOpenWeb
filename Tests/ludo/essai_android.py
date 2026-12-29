@@ -25,6 +25,8 @@ with sync_playwright() as pw:
     page.wait_for_function('typeof appInfo !== "undefined" && appInfo && config', timeout=90000)
     print('version', page.evaluate('JSON.stringify(appInfo)')[:300])
     assert not page.evaluate("document.body.classList.contains('fs-no-vt')"), 'VT désactivé'
+    # Dès maintenant : l'état n'est envoyé que quand il change, et le Task Controller peut démarrer avant la fin de l'essai du VT.
+    page.evaluate("() => { const t=ShareScreen.tool; ShareScreen.tool=x=>{window.__it=JSON.stringify(x); t(x)}; }")
     page.wait_for_function('iHoldControl === true', timeout=30000)
     page.locator('#ln-share').click(); page.evaluate("transport.send('vt.gateway|10.0.2.2')")
     try: page.wait_for_function("document.body.innerText.includes('No implement')", timeout=40000); print('OK   VT relié par AOW')
@@ -36,7 +38,6 @@ with sync_playwright() as pw:
     print('OK   écran partagé, VT et Task Controller')
     # Le Task Controller de l'APK : lancé par l'application, par la même liaison AOW que le VT. Puis un épandeur virtuel à nappe
     # courbe (celui d'essai_modulation.py), sur le bus de cette machine.
-    page.evaluate("() => { const t=ShareScreen.tool; ShareScreen.tool=x=>{window.__it=JSON.stringify(x); t(x)}; }")
     it = lambda: json.loads(page.evaluate('window.__it||"{}"'))
     def attendre(quoi, test, s):
         fin = time.time() + s

@@ -203,6 +203,26 @@ public class SectionControlService : ISectionControlService
     /// <inheritdoc/>
     public bool HoldPainting { get => _holdPainting; set => _holdPainting = value; }
 
+    // The ISOBUS task controller, joined once before the control loop starts (WebBackend.WireCrossServices);
+    // its status is read on the control loop's thread, at the start of each Update.
+    private IIsobusTaskControllerService? _taskController;
+    // This Update's: the implement reports its sections (#1102), and which are on, section 1 in bit 0.
+    private bool _implementReports;
+    private ulong _implementOn;
+
+    /// <summary>
+    /// Paint the coverage from the sections the ISOBUS implement reports, as AgOpenGPS does (#1102):
+    /// while the task controller is heard and reports an implement with sections, a section paints
+    /// only when the implement has it on, matched by index, whatever its own state here. A section in
+    /// manual mode on the implement's terminal, or one the implement shut by itself, is what was
+    /// applied. With no task controller, or one with no implement, nothing changes.
+    /// </summary>
+    public void SetTaskController(IIsobusTaskControllerService taskController) => _taskController = taskController;
+
+    // The implement's state of a section this Update: true on, false off, null not reported (#1102).
+    private bool? ImplementHas(int index) =>
+        _implementReports ? index < 64 && (_implementOn & (1UL << index)) != 0 : null;
+
     public void SetFieldContext(AgOpenWeb.Models.Sections.SectionFieldContext context) => Volatile.Write(ref _field, context);
 
     // The headland line's strip index for the per-tick headland test.
@@ -213,6 +233,16 @@ public class SectionControlService : ISectionControlService
         if (!ReferenceEquals(_edges, SectionShift.Edges)) RecalculateSectionPositions();
         var tool = _configStore.Tool;
         int numSections = NumSections;
+        if (_taskController?.Status is { IsAlive: true, SectionCount: > 0 } implement)
+        {
+            _implementReports = true;
+            // Bits past the implement's count are not its sections: those are off (AgOpenGPS IsSectionOn).
+            _implementOn = implement.SectionCount >= 64
+                ? implement.ReportedSections
+                : implement.ReportedSections & ((1UL << implement.SectionCount) - 1);
+        }
+        else
+            _implementReports = false;
 
         // Calculate tool vs vehicle heading difference (for trailed implements)
         // When tool is "catching up" after a turn, this difference is large
@@ -295,6 +325,16 @@ public class SectionControlService : ISectionControlService
             UpdateSection(i, toolPosition, toolHeading, speed);
         }
 
+        // A section the implement has on paints whatever its state here (#1102): one off here was
+        // not painted by the loop above (its strip is kept, see StopMapping).
+        if (_implementReports)
+            for (int i = 0; i < numSections; i++)
+                if (!_sectionStates[i].IsOn && ImplementHas(i) == true)
+                {
+                    var (left, right) = PaintEdges(i, toolPosition, toolHeading);
+                    UpdateMapping(i, left, right, toolHeading);
+                }
+
         // Flush coverage updates after all sections processed (fires event once, not 16 times)
         _coverageMapService.FlushCoverageUpdate();
 
@@ -311,6 +351,54 @@ public class SectionControlService : ISectionControlService
         });
     }
 
+    // ---- An ISOBUS implement's own lines and times (lud86 fork) ----
+
+    // A section that is on and whose closing line has come on ground to work.
+    private readonly bool[] _entered = new bool[ToolConfig.MaxSections];
+
+    // s of look ahead to open and to close, and the turn off delay: the implement's own times, or the tool's settings.
+    private static (double On, double Off, double Delay) Timing(ToolConfig tool)
+        => SectionShift.Times is { } said ? (said.On, said.Off, 0) : (tool.LookAheadOnSetting, tool.LookAheadOffSetting, tool.TurnOffDelay);
+
+    private static double CloseThreshold(ToolConfig tool) => Math.Min(COVERAGE_OFF_THRESHOLD, Math.Max(tool.CloseCoverage, tool.MinCoverage) / 100.0);
+
+    private Vec2 CenterAt(int index, Vec3 toolPosition, double heading, double ahead)
+    {
+        double across = (_sectionStates[index].PositionLeft + _sectionStates[index].PositionRight) / 2;
+        double sin = Math.Sin(heading), cos = Math.Cos(heading);
+        return new Vec2(toolPosition.Easting + cos * across + sin * ahead, toolPosition.Northing - sin * across + cos * ahead);
+    }
+
+    // Painted up to the closing line, from the line furthest behind.
+    private (Vec2 Left, Vec2 Right) PaintEdges(int index, Vec3 toolPosition, double heading)
+    {
+        var (left, right) = GetSectionWorldPosition(index, toolPosition, heading);
+        double ahead = SectionShift.Of(index);
+        if (SectionShift.OpenOf(index) is { } open && !_sectionStates[index].IsMappingOn) ahead = Math.Min(ahead, open);
+        if (ahead == 0) return (left, right);
+        double dE = Math.Sin(heading) * ahead, dN = Math.Cos(heading) * ahead;
+        return (new Vec2(left.Easting + dE, left.Northing + dN), new Vec2(right.Easting + dE, right.Northing + dN));
+    }
+
+    // In the field, out of the headland and not worked yet, here and that far ahead.
+    private bool IsToWork(Vec2 center, double heading, double halfWidth, double distance, double speed)
+    {
+        var there = ProjectForwardCurved(center, heading, distance, speed);
+        bool isIn = _configStore.Tool.IsSectionOffWhenOut
+            ? SectionIsIn(center, heading, halfWidth) && SectionIsIn(there, heading, halfWidth)
+            : GetSegmentBoundaryStatus(center, heading, halfWidth).InsidePercent > 0;
+        if (!isIn || SectionInHeadland(center, heading, halfWidth)) return false;
+        var (_, _, off) = _coverageMapService.GetSegmentCoverageMulti(center, heading, halfWidth, distance, distance);
+        return off.CoveragePercent < CloseThreshold(_configStore.Tool);
+    }
+
+    // m; the outermost sections of a tool without zones, never more than half of the section.
+    private double ToleranceOf(int index, double cm)
+    {
+        if (cm <= 0 || !_configStore.Tool.IsSectionsNotZones || (index != 0 && index != NumSections - 1)) return 0;
+        return Math.Min(cm / 100, (_sectionStates[index].PositionRight - _sectionStates[index].PositionLeft) / 2);
+    }
+
     /// <summary>
     /// Update a single section's state
     /// </summary>
@@ -319,19 +407,13 @@ public class SectionControlService : ISectionControlService
         var section = _sectionStates[index];
         var tool = _configStore.Tool;
 
-        // Get section world position
-        var (leftEdge, rightEdge) = GetSectionWorldPosition(index, toolPosition, toolHeading);
-        // A section that works ahead of or behind the tool's line: a spreader's curved pattern (lud86 fork).
-        if (SectionShift.Of(index) is var ahead and not 0)
-        {
-            double dE = Math.Sin(toolHeading) * ahead, dN = Math.Cos(toolHeading) * ahead;
-            leftEdge = new Vec2(leftEdge.Easting + dE, leftEdge.Northing + dN);
-            rightEdge = new Vec2(rightEdge.Easting + dE, rightEdge.Northing + dN);
-        }
-        var sectionCenter = new Vec2(
-            (leftEdge.Easting + rightEdge.Easting) / 2,
-            (leftEdge.Northing + rightEdge.Northing) / 2
-        );
+        // Where it works and is painted: ahead of or behind the tool's line for a spreader's curved pattern (lud86 fork).
+        var (leftEdge, rightEdge) = PaintEdges(index, toolPosition, toolHeading);
+        // Where it is decided whether it works. A spreader opens on one line and closes on another: the closing line decides
+        // from the moment it has come on ground to work.
+        double closing = SectionShift.Of(index);
+        double? opening = SectionShift.OpenOf(index);
+        var sectionCenter = CenterAt(index, toolPosition, toolHeading, opening is { } open && !(section.IsOn && _entered[index]) ? open : closing);
 
         // Check manual override states
         if (section.ButtonState == SectionButtonState.Off)
@@ -354,8 +436,7 @@ public class SectionControlService : ISectionControlService
         // ahead of the edge, so the valve acts there too (#707).
         // With both settings at 0, no anticipation and no wait — section
         // flips on the first tick that shouldBe(On|Off) becomes true.
-        double turnOnPhaseSec = tool.LookAheadOnSetting;
-        double turnOffPhaseSec = tool.LookAheadOffSetting;
+        var (turnOnPhaseSec, turnOffPhaseSec, turnOffDelaySec) = Timing(tool);
         // Floor the FORWARD distance only (the time-based phase debounce above
         // stays at user config). This keeps the sample point past the section's
         // own swath at slow speed; at normal speeds speed × time exceeds the
@@ -371,6 +452,21 @@ public class SectionControlService : ISectionControlService
         // so we must check the ACTUAL coverage area, not just the section width
         double coverageMargin = tool.CoverageMarginMeters > 0 ? tool.CoverageMarginMeters : 0;
         double halfWidthWithMargin = halfWidth + coverageMargin;
+
+        if (opening != null)
+        {
+            var closingCenter = CenterAt(index, toolPosition, toolHeading, closing);
+            if (!section.IsOn) _entered[index] = false;
+            else if (!_entered[index] && IsToWork(closingCenter, toolHeading, halfWidth, lookAheadOffDist, speed))
+            {
+                _entered[index] = true;
+                sectionCenter = closingCenter;
+            }
+        }
+        // The outer end of an outermost section may stick out of the field, and overlap worked ground, by this much.
+        double boundaryTolerance = opening != null ? 0 : ToleranceOf(index, tool.BoundaryTolerance);
+        double toleranceLeft = index == 0 ? boundaryTolerance : 0, toleranceRight = index == NumSections - 1 ? boundaryTolerance : 0;
+        double overlapTolerance = opening != null ? 0 : ToleranceOf(index, tool.OverlapTolerance);
 
         // Project forward for ON check - use curved projection to "look around the corner"
         var onCheckPoint = ProjectForwardCurved(sectionCenter, toolHeading, lookAheadOnDist, speed);
@@ -395,9 +491,9 @@ public class SectionControlService : ISectionControlService
             // margin: the valve sprays the section, and with the margin in the test a first lap
             // with the boom's end on the boundary never opened its outer section (path job
             // scenarios EDGE-NOT-SPRAYED, a 1 m strip round the field).
-            isInBoundary = SectionIsIn(sectionCenter, toolHeading, halfWidth);
-            lookOnInBoundary = SectionIsIn(onCheckPoint, toolHeading, halfWidth);
-            lookOffInBoundary = isInBoundary && BandIsIn(sectionCenter, toolHeading, lookAheadOffDist, speed, halfWidth);
+            isInBoundary = SectionIsIn(sectionCenter, toolHeading, halfWidth, toleranceLeft, toleranceRight);
+            lookOnInBoundary = SectionIsIn(onCheckPoint, toolHeading, halfWidth, toleranceLeft, toleranceRight);
+            lookOffInBoundary = isInBoundary && BandIsIn(sectionCenter, toolHeading, lookAheadOffDist, speed, halfWidth, toleranceLeft, toleranceRight);
         }
         else
         {
@@ -465,9 +561,15 @@ public class SectionControlService : ISectionControlService
         double coverageOnThreshold = tool.MinCoverage > 0
             ? tool.MinCoverage / 100.0
             : DEFAULT_COVERAGE_THRESHOLD;
-        double coverageOffThreshold = COVERAGE_OFF_THRESHOLD;
+        double coverageOffThreshold = CloseThreshold(tool);
         bool lookOnCovered = lookOnCoverage.CoveragePercent >= coverageOnThreshold;
         bool lookOffCovered = lookOffCoverage.CoveragePercent >= coverageOffThreshold;
+        if (overlapTolerance > 0)
+        {
+            // An outermost section changes only for more than its tolerance.
+            if ((1 - lookOnCoverage.CoveragePercent) * 2 * halfWidth <= overlapTolerance) lookOnCovered = true;
+            if (lookOffCoverage.CoveragePercent * 2 * halfWidth <= overlapTolerance) lookOffCovered = false;
+        }
 
         // Store coverage percentage for potential UI display
         section.CoveragePercent = currentCoverage.CoveragePercent;
@@ -495,6 +597,9 @@ public class SectionControlService : ISectionControlService
         bool shouldBeOn = !lookOnCovered      // Not already covered at look-ON point
                        && lookOnInBoundary    // Inside boundary at look-ahead
                        && !lookOnInHeadland;  // Not in headland
+        // Closing ahead of where it opens: on a strip shorter than the distance between both it would close at once.
+        if (shouldBeOn && !section.IsOn && opening is { } o && o <= closing)
+            shouldBeOn = IsToWork(CenterAt(index, toolPosition, toolHeading, closing), toolHeading, halfWidth, lookAheadOffDist, speed);
 
         // Determine if section should be off
         bool shouldBeOff = lookOffCovered     // Already covered
@@ -553,7 +658,7 @@ public class SectionControlService : ISectionControlService
             // Turn-off delay (AgOpenGPS tool.turnOffDelay): with no look-ahead off, the
             // section stays on this many seconds after it's asked to go off — a plain
             // overrun, no anticipation. AgOpenGPS ignores it once look-ahead off is set (#110).
-            double offWaitSec = turnOffPhaseSec > 0 ? turnOffPhaseSec : Math.Max(0, tool.TurnOffDelay);
+            double offWaitSec = turnOffPhaseSec > 0 ? turnOffPhaseSec : Math.Max(0, turnOffDelaySec);
             int turnOffPhaseTicks = Math.Max(1, (int)Math.Round(offWaitSec * TickHz));
 
             if (section.SectionOffTimer >= turnOffPhaseTicks)
@@ -656,10 +761,10 @@ public class SectionControlService : ISectionControlService
     private void StartMapping(int index, Vec2 leftEdge, Vec2 rightEdge, double toolHeading)
     {
         var section = _sectionStates[index];
-        if (_holdPainting)
+        if (_holdPainting || ImplementHas(index) == false)
         {
-            // The module is not answering: no strip starts. Its start-up wait begins again
-            // when it answers, as for a section just switched on.
+            // The module is not answering, or the implement has the section off (#1102): no strip
+            // starts. Its start-up wait begins again when it answers, as for a section just switched on.
             section.MappingOnTimer = 0;
             return;
         }
@@ -705,10 +810,11 @@ public class SectionControlService : ISectionControlService
             return;
         }
 
-        if (_holdPainting)
+        if (_holdPainting || ImplementHas(index) == false)
         {
-            // The module is not answering: the strip ends here (after StopMapping's own
-            // debounce, painting nothing meanwhile) and starts again when it answers.
+            // The module is not answering, or the implement has the section off (#1102): the strip
+            // ends here (after StopMapping's own debounce, painting nothing meanwhile) and starts
+            // again when it answers.
             StopMapping(index);
             return;
         }
@@ -731,6 +837,12 @@ public class SectionControlService : ISectionControlService
     private void StopMapping(int index)
     {
         var section = _sectionStates[index];
+        if (!_holdPainting && ImplementHas(index) == true)
+        {
+            // Off here, on on the implement (#1102): the strip goes on, painted at the end of Update.
+            section.MappingOffTimer = 0;
+            return;
+        }
         section.MappingOffTimer++;
 
         if (section.MappingOffTimer > MappingOffDelayTicks && section.IsMappingOn)
@@ -839,8 +951,24 @@ public class SectionControlService : ISectionControlService
     /// outer section open through the receiver's centimetres of jitter. The one rule for where the
     /// section is and where it is about to be.
     /// </summary>
-    private bool SectionIsIn(Vec2 center, double heading, double halfWidth)
+    /// <param name="left">m that its left end may stick out by, never into an obstacle; <paramref name="right"/> the same.</param>
+    private bool SectionIsIn(Vec2 center, double heading, double halfWidth, double left = 0, double right = 0)
     {
+        if (left > 0 || right > 0)
+        {
+            double sin = Math.Sin(heading), cos = Math.Cos(heading);
+            if (Volatile.Read(ref _field).Boundary is { } boundary)
+                for (int i = 0; i <= 4; i++)
+                {
+                    double l = halfWidth - left * i / 4, r = halfWidth - right * i / 4;
+                    foreach (var inner in boundary.InnerBoundaries)
+                        if ((left > 0 && inner.IsPointInside(center.Easting - cos * l, center.Northing + sin * l))
+                            || (right > 0 && inner.IsPointInside(center.Easting + cos * r, center.Northing - sin * r))) return false;
+                }
+            double shift = (left - right) / 2;
+            center = new Vec2(center.Easting + cos * shift, center.Northing - sin * shift);
+            halfWidth -= (left + right) / 2;
+        }
         const double BOUNDARY_THRESHOLD_STRICT = 0.95;
         double h = Math.Max(halfWidth - EdgeLeewayM, halfWidth / 2);
         if (GetSegmentBoundaryStatus(center, heading, h).InsidePercent < BOUNDARY_THRESHOLD_STRICT)
@@ -856,13 +984,13 @@ public class SectionControlService : ISectionControlService
     /// distance), sampled every 0.5 m and at its end: all of it in (<see cref="SectionIsIn"/>)? An
     /// obstacle shorter than the look-ahead distance stays ahead until the section has crossed it.
     /// </summary>
-    private bool BandIsIn(Vec2 center, double heading, double distance, double speed, double halfWidth)
+    private bool BandIsIn(Vec2 center, double heading, double distance, double speed, double halfWidth, double left = 0, double right = 0)
     {
         const double Step = 0.5;
         for (double d = Step; d < distance; d += Step)
-            if (!SectionIsIn(ProjectForwardCurved(center, heading, d, speed), heading, halfWidth))
+            if (!SectionIsIn(ProjectForwardCurved(center, heading, d, speed), heading, halfWidth, left, right))
                 return false;
-        return SectionIsIn(ProjectForwardCurved(center, heading, distance, speed), heading, halfWidth);
+        return SectionIsIn(ProjectForwardCurved(center, heading, distance, speed), heading, halfWidth, left, right);
     }
 
     /// <summary>How far a section's end may be over the boundary, or into an obstacle, before
@@ -1098,7 +1226,7 @@ public class SectionControlService : ISectionControlService
         // Configured sections only; unused bits stay 0 on the wire, as in AgOpenGPS (#317).
         ushort bits = 0;
         int count = Math.Min(16, NumSections);
-        bool earlyOff = _configStore.Tool.LookAheadOffSetting > 0;
+        bool earlyOff = Timing(_configStore.Tool).Off > 0;
         for (int i = 0; i < count; i++)
         {
             if (IsCommandedOn(_sectionStates[i], earlyOff))
@@ -1131,7 +1259,7 @@ public class SectionControlService : ISectionControlService
     {
         ulong bits = 0;
         int count = Math.Min(Math.Min(_sectionStates.Length, ToolConfig.MaxSections), NumSections);
-        bool earlyOff = _configStore.Tool.LookAheadOffSetting > 0;
+        bool earlyOff = Timing(_configStore.Tool).Off > 0;
         for (int i = 0; i < count; i++)
         {
             if (IsCommandedOn(_sectionStates[i], earlyOff))

@@ -376,10 +376,10 @@ public partial class MainViewModel
         _pendingResumeJob = null;
         _pendingFieldOnly = false;
 
+        if (_jobService.KeepUnsavedCoverage(fieldName) is { Length: > 0 } kept) // left by a power cut or crash (#1244)
+            ReportFailure($"Work done with no job wasn't saved when AgOpenWeb last stopped. It is kept as the job '{kept}'.");
         if (fieldOnly)
-        {
             _logger.LogDebug("[Job] Field-only open; no job will be activated");
-        }
         else if (newIntent != null)
         {
             activeJob = _jobService.CreateJob(
@@ -439,9 +439,7 @@ public partial class MainViewModel
 
     private Task OpenCoverageAutosave(FieldOpening o)
     {
-        // Start periodic coverage autosave. The timer no-ops on each
-        // tick when ActiveJob is null (field-only open), so it's safe
-        // to start unconditionally here.
+        // Periodic coverage autosave: the job's, or with none jobs/_unsaved (#1244).
         StartCoverageAutosave();
         return Task.CompletedTask;
     }
@@ -551,7 +549,7 @@ public partial class MainViewModel
     {
         // The sections too, switched on by hand included: with no field the section bar is
         // gone, so the operator could not switch them off, and the module went on getting
-        // the on bits every tick (PGN 239, 229). Opening another field closes this one here
+        // the on bits (PGN 239, 229). Opening another field closes this one here
         // first, so that is covered too (web client flows F6, F7).
         SwitchAllSectionsOff();
     }

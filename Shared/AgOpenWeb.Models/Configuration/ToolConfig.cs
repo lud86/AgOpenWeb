@@ -168,8 +168,30 @@ public class ToolConfig : SettingsObject
         set => Set(ref _turnOffDelay, value);
     }
 
+    // Corrections in ms on the opening and closing times an ISOBUS implement says itself (lud86 fork); while it does,
+    // those times take the place of the look ahead above.
+    private int _onCorrection, _offCorrection;
+    public int OnCorrection { get => _onCorrection; set => Set(ref _onCorrection, value); }
+    public int OffCorrection { get => _offCorrection; set => Set(ref _offCorrection, value); }
+
+    // How far, in cm, the outermost sections may overlap worked ground and stick out of the field (lud86 fork).
+    private double _overlapTolerance, _boundaryTolerance;
+    public double OverlapTolerance { get => _overlapTolerance; set => Set(ref _overlapTolerance, value); }
+    public double BoundaryTolerance { get => _boundaryTolerance; set => Set(ref _boundaryTolerance, value); }
+
+    // The coverage at which a section that is on closes; MinCoverage is the one to open (lud86 fork).
+    private int _closeCoverage = 100;
+    public int CloseCoverage { get => _closeCoverage; set => Set(ref _closeCoverage, value); }
+
+    // A trailed implement whose axle steers itself into the tractor's track, and the most its wheels turn, in degrees
+    // (lud86 fork).
+    private bool _isSteeredAxle;
+    public bool IsSteeredAxle { get => _isSteeredAxle; set => Set(ref _isSteeredAxle, value); }
+    private double _steeredAxleAngle = 25;
+    public double SteeredAxleAngle { get => _steeredAxleAngle; set => Set(ref _steeredAxleAngle, value); }
+
     // Section configuration
-    private int _minCoverage;
+    private int _minCoverage = 100; // as the profile readers and AgOpenGPS (setVehicle_minCoverage)
     public int MinCoverage
     {
         get => _minCoverage;

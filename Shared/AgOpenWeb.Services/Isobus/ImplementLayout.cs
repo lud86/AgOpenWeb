@@ -99,7 +99,10 @@ public sealed class ImplementLayout
         double behind = hitch - (work ?? hitch);
         int connector = pool.Connector is > 0 and <= 10 ? pool.Connector : 0;
         // 3 = three-point mounted, 9 = on the chassis; the others are towed. Not said: taken as mounted, to be checked.
-        string mount = behind < -0.3 ? "front" : connector is 0 or 3 or 9 ? "rear" : "trailing";
+        // Not said, but its coupling is metres ahead of its reference point: that point is an axle (a sprayer with a Müller
+        // computer says type 0, and 5.15 m). A mounted implement measures from its coupling.
+        bool isAxle = connector == 0 && hitch > 1.5 && behind > -0.3;
+        string mount = behind < -0.3 ? "front" : !isAxle && connector is (0 or 3 or 9) ? "rear" : "trailing";
         if (connector == 0) notes.Add(NoteHitch);
         double trailing = 2.5, pivot = 0;
         if (mount == "trailing")

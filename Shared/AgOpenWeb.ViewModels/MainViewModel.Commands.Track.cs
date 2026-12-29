@@ -35,7 +35,7 @@ public partial class MainViewModel
     private void DeleteContourFile()
     {
         if (State.Field.ActiveField == null) return;
-        try { Services.GeoJson.GeoJsonFieldService.DeleteContours(State.Field.ActiveField.DirectoryPath); }
+        try { _fieldService.WriteInBackground(Services.GeoJson.GeoJsonFieldService.PrepareDeleteContours(State.Field.ActiveField.DirectoryPath), ex => _logger.LogDebug($"[Contour] Error deleting contours: {ex.Message}")); }
         catch (Exception ex) { _logger.LogDebug($"[Contour] Error deleting contours: {ex.Message}"); }
     }
 
@@ -494,11 +494,9 @@ public partial class MainViewModel
         {
             _logger.LogDebug($"[SetABPointCommand] Called with param={param?.GetType().Name ?? "null"}, Mode={CurrentABCreationMode}, Step={CurrentABPointStep}");
 
-            if (CurrentABCreationMode == ABCreationMode.None)
-            {
-                _logger.LogDebug("[SetABPointCommand] Mode is None, returning");
-                return;
-            }
+            // A point on the map is for a line drawn on the map only (#1278: with Drive AB a touch set Point A where the tractor was).
+            if (CurrentABCreationMode == ABCreationMode.None
+                || (param is Position && CurrentABCreationMode is not (ABCreationMode.DrawAB or ABCreationMode.DrawCurve))) return;
 
             // Handle curve mode - tap to finish recording
             if (CurrentABCreationMode == ABCreationMode.Curve)

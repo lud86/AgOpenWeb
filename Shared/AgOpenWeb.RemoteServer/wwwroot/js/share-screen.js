@@ -15,6 +15,7 @@ const ShareScreen = (() => {
       tool: 'Tool', size: '{w} m, {n} sections', one: '{w} m, 1 section', mount: { rear: 'mounted', front: 'front', trailing: 'towed' }, active: 'In use', use: 'Use this tool', update: 'Update the tool',
       waiting: 'Close the field to switch to it, or press the button.', changed: 'The implement now describes itself differently from the saved tool.', sections: 'Its number of sections was changed by hand: the implement expects {n}.',
       updateSure: 'Replace the widths, the offset and the hitch of “{p}” with what the implement says? Its other settings stay.',
+      lines: 'Opens {a} m behind the hitch, closes {b} m behind it', times: 'The implement says {a} s to open and {b} s to close. Used: {c} s and {d} s, in place of look ahead.', timesCurve: 'The implement says {a} s to open and {b} s to close. Used: {c} s for both: the longer one holds the distance between its opening and closing lines, which counts already.',
       pattern: 'Curved pattern: {a} m behind the hitch at the edges, {b} m in the middle', sides: 'Border: {l} m on the left, {r} m on the right. The distance between passes doesn’t change.', delays: 'The implement takes {a} s to open, {b} s to close (tool’s Timing setting: look ahead on {c}, off {d})', line: 'Works {a} m behind the hitch', moved: 'Moved {m} m further back by the tool’s Hitch setting', hitchHint: 'The implement gives its own distance: {a} to {b} m behind the hitch now. Leave 0 here; type only a correction (+ = further back).', check: 'Check in the tool’s settings:', notes: { width: 'the width (the implement doesn’t say it)', hitch: 'the hitch: mounted or towed', length: 'the distance behind the tractor', many: 'the sections (more than 64)' },
       run: { off: 'AOG-TaskController is not running.', starting: 'Starting AOG-TaskController…', silent: 'AOG-TaskController runs but isn’t heard. Check its network (192.168.5) and the Windows firewall.', noprogram: 'AOG-TaskController isn’t installed on this tablet.',
         nobridge: 'Connect the VT to the box first (⚙ above, AOW link): the task controller uses the same link.', nolink: 'Waiting for the VT’s link: the task controller uses the same one.', port: 'Port 9200 is taken by another program on this tablet.', full: 'All the box’s ISOBridge places are taken: close another program that uses it.', failed: 'AOG-TaskController stopped. It will be started again.', running: '' },
@@ -28,6 +29,7 @@ const ShareScreen = (() => {
       tool: 'Outil', size: '{w} m, {n} tronçons', one: '{w} m, 1 tronçon', mount: { rear: 'porté', front: 'frontal', trailing: 'traîné' }, active: 'Utilisé', use: 'Utiliser cet outil', update: 'Mettre l’outil à jour',
       waiting: 'Ferme le champ pour passer sur cet outil, ou appuie sur le bouton.', changed: 'L’outil se décrit autrement que l’outil enregistré.', sections: 'Le nombre de tronçons a été changé à la main : l’outil en attend {n}.',
       updateSure: 'Remplacer les largeurs, le décalage et l’attelage de « {p} » par ce que dit l’outil ? Ses autres réglages restent.',
+      lines: 'Ouvre à {a} m derrière l’attelage, ferme à {b} m', times: 'L’outil annonce {a} s pour ouvrir et {b} s pour fermer. Utilisés : {c} s et {d} s, à la place du look ahead.', timesCurve: 'L’outil annonce {a} s pour ouvrir et {b} s pour fermer. Utilisé : {c} s pour les deux : le plus long contient la distance entre ses lignes d’ouverture et de fermeture, déjà comptée.',
       pattern: 'Nappe en courbe : {a} m derrière l’attelage aux bords, {b} m au centre', sides: 'Bordure : {l} m à gauche, {r} m à droite. L’écart entre passages ne change pas.', delays: 'L’outil met {a} s à ouvrir et {b} s à fermer (réglage Timing de l’outil : look ahead on {c}, off {d})', line: 'Travaille à {a} m derrière l’attelage', moved: 'Reculée de {m} m par le réglage Attelage de l’outil', hitchHint: 'L’outil donne lui-même sa distance : {a} à {b} m derrière l’attelage en ce moment. Laisse 0 ici ; ne mets qu’une correction (+ = plus loin).', check: 'À vérifier dans les réglages de l’outil :', notes: { width: 'la largeur (l’outil ne la donne pas)', hitch: 'l’attelage : porté ou traîné', length: 'la distance derrière le tracteur', many: 'les tronçons (plus de 64)' },
       run: { off: 'AOG-TaskController n’est pas lancé.', starting: 'Démarrage d’AOG-TaskController…', silent: 'AOG-TaskController tourne mais n’est pas entendu. Vérifie son réseau (192.168.5) et le pare-feu Windows.', noprogram: 'AOG-TaskController n’est pas installé sur cette tablette.',
         nobridge: 'Connecte d’abord le VT au boîtier (⚙ au-dessus, AOW link) : le Task Controller passe par la même liaison.', nolink: 'En attente de la liaison du VT : le Task Controller passe par la même.', port: 'Le port 9200 est pris par un autre programme sur cette tablette.', full: 'Toutes les places ISOBridge du boîtier sont prises : ferme un autre programme qui l’utilise.', failed: 'AOG-TaskController s’est arrêté. Il va être relancé.', running: '' },
@@ -73,7 +75,19 @@ const ShareScreen = (() => {
   // In the tool's Hitch settings: the distance there is only a correction when the implement says its own.
   const hint = el('div', 'grid-column:1/-1;font-weight:700;width:0;min-width:100%;white-space:normal'); hint.className = 'sa-hint'; hint.id = 'tc-isohitch'; hint.hidden = true;
   document.getElementById('tc-hitchsum').after(hint);
+  // In the tool's Timing settings: the implement's own times take the place of the look ahead.
+  function timesText() {
+    const d = s && s.link === 'found' && s.active && s.delays, num = v => v.toLocaleString(french() ? 'fr' : 'en');
+    return d && d.useOn !== undefined ? fill(s.lines ? T().timesCurve : T().times, { a: num(d.on), b: num(d.off), c: num(d.useOn), d: num(d.useOff) }) : '';
+  }
+  function timingHint() {
+    const note = document.getElementById('tc-isotimes'), text = timesText();
+    if (note.textContent !== text) note.textContent = text;
+    note.hidden = !text;
+    document.getElementById('tc-isocorr').hidden = !text || !!s.lines;
+  }
   function hitchHint() {
+    timingHint();
     const p = s && s.link === 'found' && s.active && s.pattern, num = v => v.toLocaleString(french() ? 'fr' : 'en');
     const text = p ? fill(T().hitchHint, { a: num(p.near), b: num(p.far) }) : '';
     if (hint.textContent !== text) hint.textContent = text;
@@ -105,7 +119,9 @@ const ShareScreen = (() => {
       if (s.booms.length > 1) a.append(el('div', 'color:var(--text-2);margin-top:2px', s.booms.map(b => b.name + ' : ' + b.sections).join(' · ')));
       if (s.pattern) a.append(el('div', 'color:var(--text-2);margin-top:2px', fill(s.pattern.far - s.pattern.near > 0.05 ? t.pattern : t.line, { a: num(s.pattern.near), b: num(s.pattern.far) })));
       if (s.sides) a.append(el('div', 'color:#39c46a;font-weight:700;margin-top:2px', fill(t.sides, { l: num(s.sides.left), r: num(s.sides.right) })));
-      if (s.delays) a.append(el('div', 'margin-top:2px;color:' + (s.active && (s.delays.on !== s.delays.setOn || s.delays.off !== s.delays.setOff) ? '#ffb347' : 'var(--text-2)'), fill(t.delays, { a: num(s.delays.on), b: num(s.delays.off), c: num(s.delays.setOn), d: num(s.delays.setOff) })));
+      if (s.lines) a.append(el('div', 'color:var(--text-2);margin-top:2px', fill(t.lines, { a: num(s.lines.on), b: num(s.lines.off) })));
+      if (s.delays && s.delays.useOn !== undefined) a.append(el('div', 'margin-top:2px;color:var(--text-2)', timesText()));
+      else if (s.delays) a.append(el('div', 'margin-top:2px;color:' + (s.active && (s.delays.on !== s.delays.setOn || s.delays.off !== s.delays.setOff) ? '#ffb347' : 'var(--text-2)'), fill(t.delays, { a: num(s.delays.on), b: num(s.delays.off), c: num(s.delays.setOn), d: num(s.delays.setOff) })));
       const p = el('div', 'margin-top:6px', t.tool + ' : ' + (s.profile || '–')); a.append(p);
       if (s.active) p.append(el('span', 'color:#39c46a;font-weight:700;margin-left:8px', '✓ ' + t.active));
       const warn = x => a.append(el('div', 'color:#ffb347;margin-top:4px', x));

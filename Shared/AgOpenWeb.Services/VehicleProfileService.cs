@@ -235,6 +235,11 @@ public class VehicleProfileService : IVehicleProfileService
         store.Tool.LookAheadOnSetting = Models.Configuration.ToolConfig.DefaultLookAheadOn;
         store.Tool.LookAheadOffSetting = Models.Configuration.ToolConfig.DefaultLookAheadOff;
         store.Tool.TurnOffDelay = 0.0;
+        store.Tool.OnCorrection = store.Tool.OffCorrection = 0;
+        store.Tool.OverlapTolerance = store.Tool.BoundaryTolerance = 0;
+        store.Tool.CloseCoverage = 100;
+        store.Tool.IsSteeredAxle = false;
+        store.Tool.SteeredAxleAngle = 25;
         store.Tool.MinCoverage = 100;
         store.Tool.IsMultiColoredSections = false;
         store.Tool.IsSectionOffWhenOut = true;

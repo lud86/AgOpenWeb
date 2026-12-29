@@ -18,7 +18,9 @@ namespace AgOpenWeb.Services.Isobus;
 /// </summary>
 public sealed class LiveGeometry
 {
-    private const int OffsetX = 134, OffsetY = 135, Width = 67, OnTime = 205, OffTime = 206;
+    private const int OffsetX = 134, OffsetY = 135, Width = 67, OnTime = 205, OffTime = 206, Length = 226;
+    // An Amazone spreader's switching points on its terminal page, kept like process data of an element that can't exist.
+    private const int OnPoint = 347, OffPoint = 348, ScreenElement = 0xFFF;
 
     /// <summary>The app's own: heard by the terminal's service.</summary>
     public static LiveGeometry Shared { get; } = new();
@@ -45,17 +47,17 @@ public sealed class LiveGeometry
         {
             if ((data[0] & 0x0F) != 3) return;
             int ddi = BinaryPrimitives.ReadUInt16LittleEndian(data[2..]);
-            if (ddi is not (OffsetX or OffsetY or Width or OnTime or OffTime)) return;
+            if (ddi is not (OffsetX or OffsetY or Width or OnTime or OffTime or Length)) return;
             int value = BinaryPrimitives.ReadInt32LittleEndian(data[4..]);
             // Some send a negative offset as 16 bits without the sign (as the task controller reads it).
             if (ddi is OffsetX or OffsetY && value is >= 0x8000 and <= 0xFFFF) value = (short)value;
-            var key = (from, data[0] >> 4 | data[1] << 4, ddi);
-            lock (_lock)
-            {
-                if (_values.TryGetValue(key, out int had) && had == value) return;
-                _values[key] = value;
-                _changed = _now();
-            }
+            Keep((from, data[0] >> 4 | data[1] << 4, ddi), value);
+        }
+        // The implement changes a number on its terminal page (ISO 11783-6, change numeric value).
+        else if (pf == 0xE7 && data[0] == 0xA8)
+        {
+            int number = BinaryPrimitives.ReadUInt16LittleEndian(data[1..]);
+            if (number is OnPoint or OffPoint) Keep((from, ScreenElement, number), BinaryPrimitives.ReadInt32LittleEndian(data[4..]));
         }
         else if (pf == 0xEE && from < 254)
         {
@@ -70,6 +72,74 @@ public sealed class LiveGeometry
             }
         }
     }
+
+    private void Keep((byte, int, int) key, int value)
+    {
+        lock (_lock)
+        {
+            if (_values.TryGetValue(key, out int had) && had == value) return;
+            _values[key] = value;
+            _changed = _now();
+        }
+    }
+
+    /// <summary>The implement with this ISOBUS NAME claimed an address.</summary>
+    public bool IsThere(ulong name) { lock (_lock) return _addresses.ContainsKey(name); }
+
+    /// <summary>Where a spreader opens and closes, m behind the coupling.</summary>
+    public readonly record struct Lines(double On, double Off);
+
+    // m from the lower links to an Amazone ZA-TS's discs.
+    private const double Discs = 0.75;
+
+    /// <summary>The line furthest behind (m behind the coupling) and the distance between both lines, as the implement says
+    /// them to the task controller. It doesn't say there which one opens. Null: not said.</summary>
+    public (double? Furthest, double? Between) Said(ImplementPool pool)
+    {
+        lock (_lock)
+        {
+            if (Address(pool) is not { } at) return (null, null);
+            var sections = pool.Booms.SelectMany(b => b.Sections).Select(s => s.Number).Append(pool.ConnectorNumber).ToHashSet();
+            var booms = _values.Where(v => v.Key.Address == at && v.Key.Ddi == OffsetX && !sections.Contains(v.Key.Element)).Select(v => v.Value).Distinct().ToList();
+            var lengths = _values.Where(v => v.Key.Address == at && v.Key.Ddi == Length).Select(v => v.Value).Distinct().ToList();
+            return (booms.Count == 1 ? -booms[0] / 1000.0 : null, lengths.Count == 1 ? lengths[0] / 1000.0 : null);
+        }
+    }
+
+    /// <summary>The opening and closing lines of an Amazone spreader, from the switching points of its fertiliser: these are
+    /// counted from the edge of the ground already spread, half a working width from the middle of that pass. Null while it
+    /// hasn't said them, or when they don't give the line that it says to the task controller.</summary>
+    public Lines? SwitchLines(ImplementPool pool, double width)
+    {
+        var (furthest, between) = Said(pool);
+        lock (_lock)
+        {
+            if (Address(pool) is not { } at || furthest == null || !_values.TryGetValue((at, ScreenElement, OnPoint), out int on)
+                || !_values.TryGetValue((at, ScreenElement, OffPoint), out int off)) return null;
+            var lines = new Lines(Math.Round(on / 10.0 - width / 2 + Discs, 3), Math.Round(width / 2 - (off - 1000) / 10.0 + Discs, 3));
+            return Agree(lines, furthest, between) ? lines : null;
+        }
+    }
+
+    /// <summary>The same two lines from what it says to the task controller alone: the line furthest behind, the distance
+    /// between them, and the times. For a terminal that works with one line it lengthens the time of the line further ahead
+    /// by what it takes to drive that distance (at 12 km/h on a ZA-TS): that tells which one it is.</summary>
+    public Lines? TimedLines(ImplementPool pool)
+    {
+        var (furthest, between) = Said(pool);
+        if (furthest is not { } far || between is not { } apart || Delays(pool) is not { } times) return null;
+        double longer = Math.Round(times.On - times.Off, 3);
+        if (apart < 0.06) return Math.Abs(longer) < 0.06 ? new Lines(far, far) : null;
+        // Times that don't belong to this distance: said before the fertiliser changed.
+        double speed = apart / Math.Max(Math.Abs(longer), 0.001);
+        if (speed is < 2.5 or > 4.5) return null;
+        double ahead = Math.Round(far - apart, 3);
+        return longer > 0 ? new Lines(ahead, far) : new Lines(far, ahead);
+    }
+
+    public static bool Agree(Lines lines, double? furthest, double? between) =>
+        furthest is { } f && Math.Abs(Math.Max(lines.On, lines.Off) - f) < 0.06
+        && (between is not { } b || Math.Abs(Math.Abs(lines.On - lines.Off) - b) < 0.06);
 
     /// <summary>The time in s its sections take to open and to close, as it says; null while it hasn't.</summary>
     public (double On, double Off)? Delays(ImplementPool pool)
