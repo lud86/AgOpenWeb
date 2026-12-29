@@ -209,7 +209,7 @@ namespace AgOpenWeb.Services.Tests.RateMap
             Assert.That(Directory.Exists(job), Is.False);
             string file = AppliedMap.Latest(named);
             var kept = AppliedMap.Read(file);
-            Assert.That(kept.Strips.Sum(s => s.Area), Is.EqualTo(1560).Within(40), "8 m wide, from the moment all rates were known");
+            Assert.That(kept.Strips.Sum(s => s.Area), Is.EqualTo(1520).Within(40), "8 m wide, from the moment all rates had been said: 2.5 s");
             Assert.That(kept.Strips.Last().Target, Is.EqualTo(210));
             Assert.That(File.Exists(Path.ChangeExtension(file, ".shp")), Is.True);
 

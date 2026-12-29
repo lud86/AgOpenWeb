@@ -58,9 +58,11 @@ internal static class VirtualTerminalRemote
                 // New terminals: the old ones' pictures and screens are gone.
                 _session = session;
                 _images.Clear();
+                _latest.Remove((-1, "longKeys"), out var longKeys); // the operator's, not the terminals' (lud86 fork)
                 _latest.Clear();
+                if (longKeys != null) _latest[(-1, "longKeys")] = longKeys;
             }
-            if (type is "link" or "screen" or "edit" or "workingSets" or "alarms")
+            if (type is "link" or "screen" or "edit" or "workingSets" or "alarms" or "aux" or "longKeys")
                 _latest[(terminal, type)] = frame;
             _pending.Add(frame);
         }
@@ -94,9 +96,10 @@ internal static class VirtualTerminalRemote
         {
             var frames = new List<byte[]>();
             if (_latest.TryGetValue((-1, "link"), out var link)) frames.Add(link);
+            if (_latest.TryGetValue((-1, "longKeys"), out var keys)) frames.Add(keys);
             frames.AddRange(_images.Values);
             foreach (var terminal in _latest.Keys.Select(k => k.Terminal).Where(t => t >= 0).Distinct().Order())
-                foreach (var type in new[] { "workingSets", "alarms", "screen", "edit" })
+                foreach (var type in new[] { "workingSets", "alarms", "screen", "edit", "aux" })
                     if (_latest.TryGetValue((terminal, type), out var f)) frames.Add(f);
             return frames;
         }

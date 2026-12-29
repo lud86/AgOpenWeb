@@ -522,7 +522,7 @@ public sealed partial class IsobusToolService : IDisposable
             if (_found is { } f)
             {
                 var known = KnownOf(f);
-                w.WriteString("name", f.Pool.Designator);
+                w.WriteString("name", f.Pool.Designator); w.WriteString("ws", Hex(f.Pool.Name));
                 w.WriteString("profile", known?.Profile ?? "");
                 w.WriteBoolean("active", known != null && known.Profile == _store.ActiveToolProfileName);
                 w.WriteBoolean("waiting", !_settled);

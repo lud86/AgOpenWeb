@@ -193,6 +193,9 @@ public static partial class RemoteServerWiring
                                         vt.Activate(at, wsName);
                                     return;
                                 }
+                                case "vt.learn": case "vt.assign": case "vt.longkey": // lud86 fork
+                                    vt?.Extra(cmd, arg);
+                                    return;
                                 case "vt.gateway": // arg = "host" or "host:port", then a tab and the name of a gateway picked from the list; "" turns the terminal off
                                 {
                                     int tab = arg.IndexOf('\t');

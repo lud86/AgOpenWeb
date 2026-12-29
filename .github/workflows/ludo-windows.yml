@@ -68,7 +68,15 @@ jobs:
           fi
           echo "build=true" >> "$GITHUB_OUTPUT"
 
-      - uses: ./.github/actions/sharpisoterm-cache
+      - uses: actions/cache@v4
+        with:
+          path: Native/isoshim/out
+          key: moteur-vt-pc-${{ hashFiles('Native/isoshim/*', 'Tests/ludo/moteur_vt.sh', 'Shared/AgOpenWeb.VirtualTerminal/*.csproj') }}
+      - name: Moteur du terminal (ACK, joysticks)
+        run: |
+          command -v ninja >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build >/dev/null; }
+          Tests/ludo/moteur_vt.sh linux windows
+
         if: steps.merge.outputs.build == 'true'
 
       - uses: actions/setup-dotnet@v4
@@ -83,7 +91,7 @@ jobs:
       - name: Tester les modifications du fork
         if: steps.merge.outputs.build == 'true'
         run: |
-          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService|RateMapTests|AppliedMapTests|IsobusToolTests|TaskControllerLauncherTests|LocalIsoBridgeTests|SectionShiftTests|SectionControl|SteeredAxleTests|ToolPosition|ToolProfile|IsobusTaskController"
+          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService|RateMapTests|AppliedMapTests|IsobusToolTests|AuxMemoryTests|TaskControllerLauncherTests|LocalIsoBridgeTests|SectionShiftTests|SectionControl|SteeredAxleTests|ToolPosition|ToolProfile|IsobusTaskController"
           dotnet test Tests/AgOpenWeb.RemoteServer.Tests/ -p:DesktopOnly=true
 
       - name: Essayer le choix de dossier dans l'application
@@ -126,6 +134,12 @@ jobs:
           "$RUNNER_TEMP/sit/b/aow-linkd" --can vcan0 --name "ECU AOG" > "$RUNNER_TEMP/aow.log" 2>&1 & AOW=$!
           sleep 5
           essai tc aow || { cat "$RUNNER_TEMP/aow.log"; exit 1; }
+          # Le terminal avec les outils d'essai d'AgIsoStack : ACK, appui long, joysticks, adresse.
+          PIN=$(sed -n 's/.*AGISOSTACK_GIT_TAG "\([0-9a-f]*\)".*/\1/p' Native/isoshim/CMakeLists.txt)
+          git clone -q https://github.com/Open-Agriculture/AgIsoStack-plus-plus.git "$RUNNER_TEMP/iso" && git -C "$RUNNER_TEMP/iso" checkout -q "$PIN"
+          cmake -S "$RUNNER_TEMP/iso" -B "$RUNNER_TEMP/iso/b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLES=ON -DBUILD_TESTING=OFF -DCAN_DRIVER=SocketCAN > "$RUNNER_TEMP/iso.log" 2>&1 \
+            && cmake --build "$RUNNER_TEMP/iso/b" --target VT3ExampleTarget VTAuxFunctionsExample VTAuxInputsExample > "$RUNNER_TEMP/iso.log" 2>&1 || { tail -40 "$RUNNER_TEMP/iso.log"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/essai-vt"; python3 -u Tests/ludo/essai_vt.py "$RUNNER_TEMP/app" "$RUNNER_TEMP/iso/b" "$RUNNER_TEMP/essai-vt"
           kill $AOW
 
       - name: Compiler pour Windows
@@ -168,7 +182,14 @@ jobs:
             git commit --no-edit
           fi
 
-      - uses: ./.github/actions/sharpisoterm-cache
+      - uses: actions/cache@v4
+        with:
+          path: Native/isoshim/out
+          key: moteur-vt-android-${{ hashFiles('Native/isoshim/*', 'Tests/ludo/moteur_vt.sh', 'Shared/AgOpenWeb.VirtualTerminal/*.csproj') }}
+      - name: Moteur du terminal (ACK, joysticks)
+        run: |
+          command -v ninja >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build >/dev/null; }
+          Tests/ludo/moteur_vt.sh android
 
       - uses: actions/setup-dotnet@v4
         with:

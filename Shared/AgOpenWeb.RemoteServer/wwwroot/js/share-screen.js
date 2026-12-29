@@ -94,6 +94,9 @@ const ShareScreen = (() => {
     hint.hidden = !text;
   }
 
+  // The implement's name by its ISOBUS NAME (js/vt-more.js); '' for another.
+  const nameOf = ws => s && s.ws === ws ? s.name || s.profile : '';
+
   function render() {
     hitchHint();
     if (!shown() || (document.activeElement && document.activeElement.id === 'tc-address')) return; // being typed in
@@ -213,5 +216,5 @@ const ShareScreen = (() => {
     setInterval(() => { render(); renderButton(); }, 500);
   });
   // For the map: how far ahead of the tool each section works, for a pattern that isn't a straight line.
-  return { tool, ahead: () => (s && s.link === 'found' && s.active && s.ahead) || null };
+  return { nameOf, tool, ahead: () => (s && s.link === 'found' && s.active && s.ahead) || null };
 })();

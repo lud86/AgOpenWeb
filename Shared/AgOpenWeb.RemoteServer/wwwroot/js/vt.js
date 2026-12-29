@@ -265,6 +265,7 @@ const Vt = (() => {
 
   function message(m, t) {
     if (t < 0) { // the link: for every terminal
+      VtMore.message(m, t);
       if (m.type !== 'link') return;
       if (m.session !== session) { // new terminals: their pictures and screens start over
         session = m.session; images = new VtImages();
@@ -340,6 +341,7 @@ const Vt = (() => {
         card.style.setProperty('--vt', Math.max(120, Math.floor(Math.min((w - 12) * 3 / 4, h - hdr - 12))) + 'px');
       },
     });
+    const more = VtMore.attach(card, index, () => images); // ACK, long presses, notices, joysticks (js/vt-more.js, lud86 fork)
     const send = (cmd, arg) => transport.send('vt.' + cmd + '|' + index + (arg !== undefined ? ',' + arg : ''));
 
     const term = {
@@ -351,16 +353,18 @@ const Vt = (() => {
         CardPane.shown(pc, on);
         if (on) this.render();
       },
-      reset() { screen = null; edit = null; workingSets = null; alarms = []; },
+      reset() { more.reset(); screen = null; edit = null; workingSets = null; alarms = []; },
       remove() { clearTimeout(term.audioTimer); clearTimeout(identTimer); CardPane.untrack(pc); card.remove(); },
       message(m) {
         switch (m.type) {
-          case 'screen': screen = m; break;
+          case 'screen': screen = m; more.screen(m); break;
           case 'edit': onEdit(m); break;
           case 'workingSets': workingSets = m; break;
           case 'alarms': onAlarms(m.list || []); break;
           case 'audio': playAudio(m, term); return;
           case 'identify': identify(); break;
+          case 'notice': more.notice(m); break; // (lud86 fork)
+          case 'aux': case 'auxInput': case 'auxResult': VtMore.message(m, index); return;
           default: return; // volume and later additions: nothing to show yet
         }
         if (term.open()) term.render();
@@ -457,6 +461,7 @@ const Vt = (() => {
         const ws = workingSets && workingSets.list && workingSets.list[0];
         if (ws && ws.state === 'transferring') return { key: 'up' + ws.progress, build: text(tr('Loading the implement\'s screens: {p}%', { p: ws.progress })) };
         if (ws && ws.state === 'parsing') return { key: 'parse', build: text(tr('Loading the implement\'s screens')) };
+        if (more.refusal()) return { key: 'refused' + more.refusal(), build: text(more.refusal()) };
         if (ws && ws.state === 'failed') return { key: 'bad', build: text(tr('The implement\'s screens were refused.')) };
         return { key: 'none', build: text(tr('No implement'), terms.length > 1 ? tr('Choose this VT in the implement\'s own settings.') : link.name || link.gateway) };
       }
@@ -585,6 +590,7 @@ const Vt = (() => {
         if (screen.keys && k < keys.length) vtPaintKey(kc, screen.keys, k, images);
         else { kc.fillStyle = screen.keys ? screen.keys.bg : '#808080'; kc.fillRect(0, 0, kw, kh); }
       }
+      more.painted(screen, keysEl, keyPage * PAGE);
     }
 
     // Press, then release or abort: pointer up over the same thing releases; leaving it or a
@@ -592,14 +598,15 @@ const Vt = (() => {
     function trackPress(el, kind, o, still) {
       send('key', kind + ',' + o + ',p');
       let done = false;
+      const hold = more.pressed(kind, o);
       const end = state => {
         if (done) return; done = true;
-        send('key', kind + ',' + o + ',' + state);
+        hold(state, s => send('key', kind + ',' + o + ',' + s));
         el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', cancel);
         el.removeEventListener('pointermove', move); el.removeEventListener('lostpointercapture', cancel);
       };
       const up = e => end(still(e) ? 'r' : 'a');
-      const cancel = () => end('a');
+      const cancel = () => end('lost');
       const move = e => { if (!still(e)) end('a'); };
       el.addEventListener('pointerup', up); el.addEventListener('pointercancel', cancel);
       el.addEventListener('pointermove', move); el.addEventListener('lostpointercapture', cancel);
@@ -608,8 +615,8 @@ const Vt = (() => {
     function wireKey(c) {
       c.addEventListener('pointerdown', e => {
         e.preventDefault();
-        if (!iHoldControl || !screen || !screen.keys) return;
-        const key = screen.keys.keys[keyPage * PAGE + (+c.dataset.slot)];
+        if (!iHoldControl || !screen || (!screen.keys && !more.ack(+c.dataset.slot))) return;
+        const key = (screen.keys ? screen.keys.keys : [])[keyPage * PAGE + (+c.dataset.slot)] || more.ack(+c.dataset.slot);
         if (!key) return;
         try { c.setPointerCapture(e.pointerId); } catch (_) {}
         const r = c.getBoundingClientRect();

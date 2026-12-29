@@ -23,7 +23,7 @@ namespace AgOpenWeb.VirtualTerminal;
 /// label, one store for all the terminals. The stack and the link each run their own thread
 /// (the library's); this adds the held repeat of a key that is down.
 /// </summary>
-public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposable
+public sealed partial class VirtualTerminalService : IVirtualTerminalService, IDisposable
 {
     private readonly ISettingsService _settings;
     private readonly ILogger<VirtualTerminalService>? _log;
@@ -58,6 +58,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
         _browser.Changed += OnGatewaysChanged;
         _browser.HandlerFailed += e => _log?.LogWarning(e, "VT gateway list handler failed");
         _browser.Start();
+        StartExtras();
         Reconnect();
     }
 
@@ -218,6 +219,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
                 _ports = ports;
                 _state = gateway.Length == 0 && adapter.Length == 0 ? "off" : "connecting";
                 _why = _gatewayName = _bus = "";
+                _aux = null;
                 _rtt = double.NaN;
             }
             PublishLink(force: true);
@@ -231,6 +233,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
     public void Dispose()
     {
         _disposed = true;
+        StopExtras();
         _browser.Stop();
         Connect("", "", 1);
     }
@@ -243,6 +246,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
             PacketsPerCts = packetsPerCts,
             Store = new FilePoolStore(Path.Combine(AppDataRoot.Documents, "VtPools")),
             Count = count,
+            PreferredAddress = LastAddress(), // the same at each start: implements find their terminal at once
             PhysicalKeys = 12, // two columns of six, as newer terminals have
             Log = (level, text) => _log?.Log(level >= 3 ? LogLevel.Error : level == 2 ? LogLevel.Warning : LogLevel.Debug,
                 "{Text}", text),
@@ -251,6 +255,7 @@ public sealed class VirtualTerminalService : IVirtualTerminalService, IDisposabl
         {
             int index = vt.Index;
             vt.Message += json => Message?.Invoke(index, json);
+            if (index == 0) { vt.Message += HeardExtras; vt.AddressClaimed += KeepAddress; }
             vt.Image += img => Image?.Invoke(img.Id, img.Width, img.Height, img.Rgba);
         }
         stack.HandlerFailed += e => _log?.LogWarning(e, "VT handler failed");

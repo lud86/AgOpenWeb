@@ -70,6 +70,10 @@ public interface IVirtualTerminalService
 
     /// <summary>Ends every key still down as aborted (control changed hands or was dropped).</summary>
     void AbortKeys();
+
+    /// <summary>What this fork adds (lud86): joysticks (<c>learn</c>, <c>assign</c>) and the keys that take a long press
+    /// (<c>longkey</c>); see VirtualTerminalExtras.</summary>
+    void Extra(string command, string argument) { }
 }
 
 public enum VtKeyAction { Press, Release, Abort }
