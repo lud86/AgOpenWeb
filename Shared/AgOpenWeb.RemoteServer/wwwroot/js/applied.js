@@ -87,9 +87,9 @@ const Applied = (() => {
 
   // ---- The legend ----
 
-  const legend = el('div', 'position:fixed;left:calc(50% + var(--map-dx, 0px));transform:translateX(-50%);bottom:calc(96px + var(--sab, 0px));z-index:20;display:none;background:rgba(40,40,40,0.92);color:#fff;border-radius:8px;padding:5px 8px;cursor:pointer;font:700 13px system-ui,sans-serif;touch-action:none');
+  const legend = el('div', 'pointer-events:auto;display:none;background:rgba(40,40,40,0.92);color:#fff;border-radius:8px;padding:5px 8px;cursor:pointer;font:700 13px system-ui,sans-serif;touch-action:none;max-width:100%;overflow:hidden');
   legend.id = 'applied-legend'; legend.setAttribute('translate', 'no');
-  document.body.appendChild(legend);
+  document.getElementById('bottomstack').prepend(legend); // over the simulator's and the sections' bars
   legend.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); open(); });
   function renderLegend() {
     legend.style.display = shown() ? 'block' : 'none';

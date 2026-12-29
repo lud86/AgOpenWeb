@@ -32,7 +32,7 @@ public sealed class AppliedMapService : IDisposable
 
     private const string ChoiceName = "isobus-applied.json", Between = " - ";
     private readonly object _lock = new();
-    private readonly Func<(string? Folder, Wgs84 Origin)> _where;
+    private readonly Func<(string? Folder, string? Field, Wgs84 Origin)> _where;
     private readonly Func<(ImplementPool? Pool, byte? Address, string Tool)> _implement;
     private readonly Func<IReadOnlyList<(int Element, int Ddi, double Steps)>> _asked;
     private readonly LiveRates _rates;
@@ -45,6 +45,7 @@ public sealed class AppliedMapService : IDisposable
     private string _productsOf = "";
     private AppliedMap? _map;
     private string? _folder, _tool, _shown;
+    private bool _hasJob;
     private Wgs84 _origin;
     private int _version;
     private bool _isExportDue;
@@ -54,9 +55,9 @@ public sealed class AppliedMapService : IDisposable
     private long _savedAt, _breakAt;
     private Timer? _timer;
 
-    /// <param name="where">The open job's folder, null without a field, and the field's origin.</param>
+    /// <param name="where">The open job's folder, the field's own without a job, null without a field; the field's; its origin.</param>
     /// <param name="implement">The ISOBUS implement in use, its address and its tool's name.</param>
-    public AppliedMapService(Func<(string? Folder, Wgs84 Origin)> where, Func<(ImplementPool? Pool, byte? Address, string Tool)> implement,
+    public AppliedMapService(Func<(string? Folder, string? Field, Wgs84 Origin)> where, Func<(ImplementPool? Pool, byte? Address, string Tool)> implement,
         Func<IReadOnlyList<(int Element, int Ddi, double Steps)>> asked, string dataFolder, LiveRates? rates = null, Func<long>? now = null)
     {
         _where = where; _implement = implement; _asked = asked;
@@ -67,7 +68,7 @@ public sealed class AppliedMapService : IDisposable
 
     public void Start() => _timer ??= new Timer(_ => { try { Tick(); } catch (Exception ex) { Debug.WriteLine($"[Applied] {ex}"); } }, null, 1000, 1000);
 
-    public void Dispose() { _timer?.Dispose(); lock (_lock) Close(); }
+    public void Dispose() { _timer?.Dispose(); lock (_lock) { if (_map != null && !_hasJob) CloseWithoutJob(); else Close(); } }
 
     /// <summary>Once a second: another field or job, and what was recorded to the disk.</summary>
     public void Tick()
@@ -83,19 +84,53 @@ public sealed class AppliedMapService : IDisposable
         }
     }
 
+    /// <summary>The field or the job changed: at once, for a job that is open only for the moment it takes to save.</summary>
+    public void Changed() { lock (_lock) Look(); }
+
     private void Look()
     {
-        var (folder, origin) = _where();
+        var (folder, field, origin) = _where();
         if (folder != _folder)
         {
-            // The job got its name: its folder was renamed, and the work goes on.
-            if (folder != null && _folder != null && _map != null && !Directory.Exists(_folder) && Directory.Exists(folder))
-                _map.MovedTo(AppliedMap.PathFor(folder, _tool!));
-            else Close();
-            _folder = folder;
+            bool hasJob = folder != null && folder != field;
+            if (_map != null && !Follow(folder, field, hasJob)) { if (_hasJob) Close(); else CloseWithoutJob(); }
+            _folder = folder; _hasJob = hasJob;
             if (folder != null && _map == null) Open(null);
         }
         _origin = origin;
+    }
+
+    // The work goes on under another folder: the job got its name, or the ground worked without a job was saved to one.
+    private bool Follow(string? folder, string? field, bool hasJob)
+    {
+        if (folder == null || _folder == null || !hasJob || _map!.Strips.Count == 0) return false;
+        var to = AppliedMap.PathFor(folder, _tool!);
+        if (_hasJob)
+        {
+            if (Directory.Exists(_folder) || !Directory.Exists(folder)) return false;
+            _map.MovedTo(to);
+            return true;
+        }
+        if (field != _folder || File.Exists(to)) return false;
+        BreakAll();
+        try
+        {
+            _map.Save();
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Move(_map.FilePath, to);
+            RemoveExports();
+            _map.MovedTo(to);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    // Without a job the worked area is not kept, and the next visit begins with a clean field: what was applied stays under
+    // its date.
+    private void CloseWithoutJob()
+    {
+        if (_map!.Strips.Count > 0 || _recorders.Count > 0) PutAway();
+        Close();
     }
 
     /// <summary>Each GPS cycle. places: the sections of the tool in use; empty without a position.</summary>
@@ -281,12 +316,7 @@ public sealed class AppliedMapService : IDisposable
                 if (_map.Strips.Count > 0)
                 {
                     if (_map.PutAway() is { } kept) Shapefile(Path.Combine(Path.GetDirectoryName(kept)!, Path.GetFileNameWithoutExtension(kept)));
-                    var name = Path.GetFileNameWithoutExtension(_map.FilePath);
-                    foreach (var old in Directory.GetFiles(Path.GetDirectoryName(_map.FilePath)!))
-                    {
-                        var its = Path.GetFileNameWithoutExtension(old);
-                        if (Path.GetExtension(old) != ".txt" && (its == name || its.StartsWith(name + Between, StringComparison.Ordinal))) File.Delete(old);
-                    }
+                    RemoveExports();
                 }
                 _map = new AppliedMap(_map.FilePath);
                 _said = "";
@@ -294,6 +324,17 @@ public sealed class AppliedMapService : IDisposable
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _said = "save"; }
             _isExportDue = false;
             See();
+        }
+    }
+
+    // The shapefiles of a map that isn't there under that name any more.
+    private void RemoveExports()
+    {
+        var name = Path.GetFileNameWithoutExtension(_map!.FilePath);
+        foreach (var old in Directory.GetFiles(Path.GetDirectoryName(_map.FilePath)!))
+        {
+            var its = Path.GetFileNameWithoutExtension(old);
+            if (Path.GetExtension(old) != ".txt" && (its == name || its.StartsWith(name + Between, StringComparison.Ordinal))) File.Delete(old);
         }
     }
 

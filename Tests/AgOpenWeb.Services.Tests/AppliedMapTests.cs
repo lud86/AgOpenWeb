@@ -185,7 +185,7 @@ namespace AgOpenWeb.Services.Tests.RateMap
             var rates = new LiveRates(() => now);
             string job = Directory.CreateDirectory(Path.Combine(_dir, "unsaved")).FullName, folder = job;
             var asked = new List<(int, int, double)>();
-            AppliedMapService Make() => new AppliedMapService(() => (folder, new Wgs84(46.2, 0.9)), () => (pool, 0xA0, "ZA-TS"), () => asked, _dir, rates, () => now);
+            AppliedMapService Make() => new AppliedMapService(() => (folder, folder == null ? null : _dir, new Wgs84(46.2, 0.9)), () => (pool, 0xA0, "ZA-TS"), () => asked, _dir, rates, () => now);
             void Go(AppliedMapService s, double from, double to, int l, int r)
             {
                 for (double n = from; n < to; n += 0.5)
@@ -226,6 +226,36 @@ namespace AgOpenWeb.Services.Tests.RateMap
             service.PutAway();
             Assert.That(service.StateJson(), Does.Contain("\"count\":0"));
             Assert.That(Directory.GetFiles(Path.Combine(named, "applied")).Select(Path.GetExtension), Is.EquivalentTo(new[] { ".txt", ".shp", ".shx", ".dbf", ".prj", ".cpg" }));
+        }
+
+        // Worked without a job: saved to one it goes along; not saved, it stays in the field under its date.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void Work_without_a_job_is_kept(bool isSaved)
+        {
+            var p = new Isobus.IsobusToolTests.Pool(1, "ZA-TS");
+            int root = p.Element(1, "Epandeur", 0), all = p.Element(2, "Zones", root);
+            p.Element(4, "s", all); p.Element(4, "s", all);
+            var pool = ImplementPool.Parse(p.Bytes);
+            long now = 100000;
+            var rates = new LiveRates(() => now);
+            string field = Directory.CreateDirectory(Path.Combine(_dir, "champ")).FullName, folder = field, own = field;
+            var service = new AppliedMapService(() => (folder, own, new Wgs84(46.2, 0.9)), () => (pool, 0xA0, "ZA-TS"), () => new List<(int, int, double)>(), _dir, rates, () => now);
+            for (double n = 0; n < 60; n += 0.5)
+            {
+                now += 125;
+                rates.Heard(0x0CCB81A0, Said(1, 7, 20000));
+                service.Step(Enumerable.Range(0, 2).Select(i => new AppliedMapService.Place(true, new Vec2(4 * i, n), new Vec2(4 + 4 * i, n))).ToArray(), 14.4);
+            }
+            string job = Path.Combine(field, "jobs", "Azote");
+            if (isSaved) { Directory.CreateDirectory(job); folder = job; service.Changed(); }
+            folder = own = null; service.Changed();
+            string at = Path.Combine(isSaved ? job : field, "applied");
+            Assert.That(Directory.GetFiles(at, "*.txt").Select(Path.GetFileName), Has.One.Items.And.All.Matches<string>(f => f.StartsWith(AppliedMap.Current) == isSaved));
+            Assert.That(AppliedMap.Read(Directory.GetFiles(at, "*.txt")[0]).Strips.Sum(s => s.Area), Is.GreaterThan(300));
+            Assert.That(Directory.GetFiles(at, "*.shp"), Has.Length.EqualTo(1));
+            Assert.That(AppliedMap.Latest(field), Is.Null);
+            service.Dispose();
         }
     }
 }

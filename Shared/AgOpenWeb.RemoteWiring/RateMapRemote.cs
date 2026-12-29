@@ -35,10 +35,14 @@ internal static class RateMapRemote
         var sections = services.GetRequiredService<ISectionControlService>();
         var applied = new AppliedMapService(
             () => fields.ActiveField is { DirectoryPath.Length: > 0 } f
-                ? (jobs.ActiveJob is { TaskName.Length: > 0 } j ? JobJsonService.JobDirectory(f.DirectoryPath, j.TaskName) : f.DirectoryPath, new Wgs84(f.Origin.Latitude, f.Origin.Longitude))
-                : (null, default),
+                ? (jobs.ActiveJob is { TaskName.Length: > 0 } j ? JobJsonService.JobDirectory(f.DirectoryPath, j.TaskName) : f.DirectoryPath, f.DirectoryPath, new Wgs84(f.Origin.Latitude, f.Origin.Longitude))
+                : (null, null, default),
             () => { var (pool, address) = IsobusToolRemote.InUse(); return (pool, address, store.ActiveToolProfileName); }, map.Asked, AppDataRoot.Documents);
         _applied = applied;
+        EventHandler<AgOpenWeb.Models.Job.Job?> onJob = (_, _) => applied.Changed();
+        EventHandler<Field?> onField = (_, _) => applied.Changed();
+        jobs.ActiveJobChanged += onJob;
+        fields.ActiveFieldChanged += onField;
         Action<AgOpenWeb.Models.State.GpsCycleResult> onCycle = r =>
         {
             map.SetPosition(r.GpsValid, r.ToolEasting, r.ToolNorthing);
@@ -79,6 +83,8 @@ internal static class RateMapRemote
             timer.Dispose();
             pipeline.CycleCompleted -= onCycle;
             map.Dispose();
+            jobs.ActiveJobChanged -= onJob;
+            fields.ActiveFieldChanged -= onField;
             applied.Dispose();
             if (_applied == applied) _applied = null;
             if (_service == map) _service = null;

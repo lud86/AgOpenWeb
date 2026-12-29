@@ -217,7 +217,7 @@ try:
             page.evaluate("RateMap.state({tool:true,other:false,field:true,dosers:[['1','Zones d’épandage'],['2','Zones d’épandage gauche'],['3','Zones d’épandage droite']].map(([k,n]) => ({key:'AA-'+k+'-6',name:n,tool:'ZA-TS',state:0,ours:false,applying:false,on:false,notice:'',version:0,units:['kg/ha'],unit:'kg/ha',percent:100,manual:0,noValue:'Last'}))})"); page.evaluate("RateMap.open('')"); page.wait_for_timeout(300)
             assert page.locator('#rm-tab-AA-1-6').inner_text().startswith('Les deux côtés') and page.locator('#rm-tab-AA-3-6').inner_text().startswith('Droite'); shot(page, 'cotes'); page.evaluate('lnCloseAll()')
             avant = ap()['count']; send('field.deleteApplied'); attendre('surface effacée : carte rangée', lambda: ap()['count'] < avant and [q for q in (data/'AgOpenWeb').rglob('applied/2*.txt')])
-            page.wait_for_timeout(4000); parle = False; send('field.close'); attendre('champ fermé : carte gardée', lambda: ap()['count'] == 0 and ap()['tool'] == '' and [q for q in (data/'AgOpenWeb').rglob('applied/en-cours_*.shp')])
+            page.wait_for_timeout(4000); send('field.close'); page.get_by_text('Discard', exact=True).click(timeout=8000); attendre('champ fermé sans travail : carte gardée sous sa date', lambda: ap()['count'] == 0 and ap()['tool'] == '' and len([q for q in (data/'AgOpenWeb').rglob('applied/2*.shp')]) == 2); parle = False
     if LANCE:
         assert ('--can_channel=127.0.0.1' if MODE == 'aow' else '--can_channel=vcan0') in subprocess.run(['ps', 'axww'], capture_output=True, text=True).stdout
         assert not subprocess.run(['pgrep', '-x', 'AOG-TaskControl'], capture_output=True).returncode; ps[0].send_signal(2); ps[0].wait(30); time.sleep(1)

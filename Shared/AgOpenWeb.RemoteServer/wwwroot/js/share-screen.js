@@ -84,7 +84,7 @@ const ShareScreen = (() => {
     const note = document.getElementById('tc-isotimes'), text = timesText();
     if (note.textContent !== text) note.textContent = text;
     note.hidden = !text;
-    document.getElementById('tc-isocorr').hidden = !text || !!s.lines;
+    document.getElementById('tc-isocorr').style.display = !text || s.lines ? 'none' : ''; // a grid: hidden alone doesn't hide it
   }
   function hitchHint() {
     timingHint();
