@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -91,6 +92,39 @@ public class TaskControllerLauncherTests
             again.Tick();
             Assert.That(again.State, Is.EqualTo("running"));
             Assert.That(TaskControllerLauncher.AskBridge("not an address"), Is.EqualTo("nobridge"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Test]
+    public void It_is_told_to_write_its_log()
+    {
+        var args = TaskControllerLauncher.StartInfo("tc", new TaskControllerLauncher.Settings()).ArgumentList;
+        Assert.That(args, Does.Contain("--log2file").And.Contain("--log_level=debug"));
+    }
+
+    [Test]
+    public void Old_logs_of_ours_go_and_those_of_others_stay()
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var ours = "tc " + string.Join(" ", TaskControllerLauncher.StartInfo("tc", new TaskControllerLauncher.Settings()).ArgumentList) + " \n";
+            void Log(string name, string text, int age)
+            {
+                var f = Path.Combine(dir, name); File.WriteAllText(f, text);
+                File.SetLastWriteTimeUtc(f, System.DateTime.UtcNow.AddHours(-age));
+            }
+            for (int i = 1; i <= 4; i++) Log($"AOG-TaskController_{i}.log", ours, i);
+            Log("AOG-TaskController_9.log", "tc --can_adapter=ISOBridge --log_level=debug --log2file \n", 9);
+            Log("crash_1.log", ours, 9);
+            TaskControllerLauncher.TrimLogs(dir, count: 2);
+            Assert.That(Directory.GetFiles(dir).Select(Path.GetFileName), Is.EquivalentTo(new[]
+                { "AOG-TaskController_1.log", "AOG-TaskController_2.log", "AOG-TaskController_9.log", "crash_1.log" }));
+            TaskControllerLauncher.TrimLogs(dir, bytes: 1);
+            Assert.That(File.Exists(Path.Combine(dir, "AOG-TaskController_1.log")), "the newest is kept whatever its size");
+            Assert.That(File.Exists(Path.Combine(dir, "AOG-TaskController_2.log")), Is.False);
+            TaskControllerLauncher.TrimLogs(Path.Combine(dir, "none"));
         }
         finally { Directory.Delete(dir, true); }
     }

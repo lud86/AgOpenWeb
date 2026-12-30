@@ -123,6 +123,7 @@ public sealed class TaskControllerLauncher : IDisposable
             var answer = AskBridge(channel);
             if (answer != "ok") { Set(answer); return; }
         }
+        TrimLogs(Path.Combine(IsobusToolService.TaskControllerFolder(), "logs"));
         lock (_lock)
         {
             if (_stopped || _settings != s) return;
@@ -141,13 +142,45 @@ public sealed class TaskControllerLauncher : IDisposable
         }
     }
 
-    /// <summary>The options AgIO gives it, for this box.</summary>
+    /// <summary>The options AgIO gives it, for this box; it writes its log too, or nothing is left to read after a fault.</summary>
     public static ProcessStartInfo StartInfo(string program, Settings s)
     {
         var info = new ProcessStartInfo(program) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(program) ?? "" };
         foreach (var a in new[] { "--can_adapter=" + s.Adapter, "--can_channel=" + s.Channel, "--tc_number_mode=manual",
-            FormattableString.Invariant($"--tc_function_instance={s.Instance}"), "--tecu_enabled=false" }) info.ArgumentList.Add(a);
+            FormattableString.Invariant($"--tc_function_instance={s.Instance}"), "--tecu_enabled=false",
+            "--log2file", "--log_level=debug" }) info.ArgumentList.Add(a);
         return info;
+    }
+
+    // Only a log started by this app ends its first line so: AgIO gives the same two options the other way round.
+    private const string OurLogMark = "--log2file --log_level=debug";
+    public const int LogsKept = 20;
+    public const long LogBytesKept = 300_000_000;
+
+    /// <summary>The task controller never removes a log, and a day's work is some 60 MB: before a start the oldest of
+    /// those this app had written go, past <paramref name="count"/> files or <paramref name="bytes"/>. Others are left alone.</summary>
+    public static void TrimLogs(string folder, int count = LogsKept, long bytes = LogBytesKept)
+    {
+        try
+        {
+            if (!Directory.Exists(folder)) return;
+            long total = 0;
+            int kept = 0;
+            foreach (var f in new DirectoryInfo(folder).GetFiles(ProgramName + "_*.log").OrderByDescending(f => f.LastWriteTimeUtc))
+            {
+                try
+                {
+                    string? first;
+                    using (var reader = new StreamReader(new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))) first = reader.ReadLine();
+                    if (first?.TrimEnd().EndsWith(OurLogMark, StringComparison.Ordinal) != true) continue;
+                    total += f.Length;
+                    // The newest is always kept: it is the one to read after a fault.
+                    if (++kept > 1 && (kept > count || total > bytes)) f.Delete();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Debug.WriteLine($"[TaskController] {ex.Message}"); }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Debug.WriteLine($"[TaskController] {ex.Message}"); }
     }
 
     private static bool AnotherRuns()
