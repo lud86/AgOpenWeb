@@ -30,6 +30,10 @@ public class CoverageMapService : ICoverageMapService
     public CoverageMapService(ConfigurationStore configStore)
     {
         _configStore = configStore;
+        _directionMarks = new DirectionMarks(
+            zone => { var c = GetZoneColor(zone); return (uint)(c.R << 16 | c.G << 8 | c.B); },
+            // As GetZoneColor: a colour for each section, which then paints a strip of its own.
+            () => _configStore.Tool.IsMultiColoredSections && _configStore.Tool.IsSectionsNotZones);
     }
 
     // ========== DETECTION LAYER ==========
@@ -49,6 +53,13 @@ public class CoverageMapService : ICoverageMapService
     // via GetDisplayPixels() / ConsumeDirtyRect() and uploaded to a GL texture
     // via glTexSubImage2D. The 2D control's old WriteableBitmap is gone.
     private ushort[]? _displayPixels;
+    // Per display cell, how many of its 0.1 m cells were painted again (up to 255): a display cell
+    // coarser than 0.1 m takes the darker shade only when half of it was (PaintDisplayPixel).
+    // Made when first needed, for the display buffer it counts (_againCountsFor); not saved: a
+    // job opened again has the shades it was saved with, and counts from nothing, as a grid that
+    // grew does.
+    private byte[]? _againCounts;
+    private ushort[]? _againCountsFor;
     private int _displayWidth;
     private int _displayHeight;
     private double _displayCellSize = BITMAP_CELL_SIZE;
@@ -225,6 +236,9 @@ public class CoverageMapService : ICoverageMapService
     private const int EDGE_MAX_VERTICES = 400_000; // safety cap on the side vertices held
     private const double EDGE_STROKE_WIDTH = 0.6;  // metres; the stroke in js/map-layers.js drawCoverageEdgeSk
 
+    // The direction markers of the worked area (#1304). Read and written under _coverageLock.
+    private readonly DirectionMarks _directionMarks;
+
     private void ClearEdges()
     {
         _edgeRunByZone.Clear();
@@ -241,6 +255,7 @@ public class CoverageMapService : ICoverageMapService
                 return;
 
             _activeSections.Add(zoneIndex);
+            _directionMarks.StartsOrStops(zoneIndex);
             _lastEdgesPerSection[zoneIndex] = (
                 (leftEdge.Easting, leftEdge.Northing),
                 (rightEdge.Easting, rightEdge.Northing));
@@ -268,9 +283,19 @@ public class CoverageMapService : ICoverageMapService
 
             _activeSections.Remove(zoneIndex);
             _lastEdgesPerSection.Remove(zoneIndex);
+            _directionMarks.StartsOrStops(zoneIndex);
             // Close the edge ribbon (it stays in _edgeRuns for the perimeter walk).
             _edgeRunByZone.Remove(zoneIndex);
             _edgeGateLast.Remove(zoneIndex);
+        }
+    }
+
+    public DirectionMark[] GetDirectionMarks(int from, out int generation)
+    {
+        lock (_coverageLock)
+        {
+            generation = _directionMarks.Generation;
+            return _directionMarks.From(from);
         }
     }
 
@@ -354,6 +379,9 @@ public class CoverageMapService : ICoverageMapService
 
         // Vector perimeter: append this swept edge pair if the tool moved past the gate.
         AccumulateEdge(zoneIndex, leftEdge, rightEdge);
+
+        // The direction markers (#1304): measured when the tick's painting is all in (FlushCoverageUpdate).
+        _directionMarks.Painted(zoneIndex, leftEdge.Easting, leftEdge.Northing, rightEdge.Easting, rightEdge.Northing);
 
         // Calculate area of the quad (two triangles)
         double area = CalculateQuadArea(
@@ -662,6 +690,7 @@ public class CoverageMapService : ICoverageMapService
         CoverageUpdatedEventArgs? args = null;
         lock (_coverageLock)
         {
+            _directionMarks.EndTick();
             if (!_coverageDirty) return;
             args = new CoverageUpdatedEventArgs
             {
@@ -743,22 +772,13 @@ public class CoverageMapService : ICoverageMapService
 
     public (CoverageResult Current, CoverageResult LookOn, CoverageResult LookOff) GetSegmentCoverageMulti(
         Vec2 sectionCenter, double heading, double halfWidth,
-        double lookOnDistance, double lookOffDistance)
+        (Vec2 Center, double Heading) lookOn, (Vec2 Center, double Heading) lookOff)
     {
-        // Calculate all three check centers
-        Vec2 currentCenter = sectionCenter;
-        Vec2 lookOnCenter = new Vec2(
-            sectionCenter.Easting + Math.Sin(heading) * lookOnDistance,
-            sectionCenter.Northing + Math.Cos(heading) * lookOnDistance);
-        Vec2 lookOffCenter = new Vec2(
-            sectionCenter.Easting + Math.Sin(heading) * lookOffDistance,
-            sectionCenter.Northing + Math.Cos(heading) * lookOffDistance);
-
         // Use bitmap-based coverage detection - O(width/cellSize) per position
         return (
-            GetSegmentCoverageBitmap(currentCenter, heading, halfWidth),
-            GetSegmentCoverageBitmap(lookOnCenter, heading, halfWidth),
-            GetSegmentCoverageBitmap(lookOffCenter, heading, halfWidth)
+            GetSegmentCoverageBitmap(sectionCenter, heading, halfWidth),
+            GetSegmentCoverageBitmap(lookOn.Center, lookOn.Heading, halfWidth),
+            GetSegmentCoverageBitmap(lookOff.Center, lookOff.Heading, halfWidth)
         );
     }
 
@@ -905,6 +925,7 @@ public class CoverageMapService : ICoverageMapService
         if (paintedAgain)
         {
             if (was == again) return;
+            if (!HalfPaintedAgain(px, py, at)) return;
             rgb565 = again;
             // Already covered, so not in the new cells: the page is sent the cell again.
             _newCellsServer.Add((cellE, cellN, zone));
@@ -920,6 +941,32 @@ public class CoverageMapService : ICoverageMapService
             _lastDisplayTileKey = tileKey;
             _dirtyDisplayTiles.Add(tileKey);
         }
+    }
+
+    /// <summary>
+    /// One more 0.1 m cell of a display cell was painted again: whether half of the display cell now
+    /// was. A display cell is one 0.1 m cell on most fields, and is darker at once. On a large field
+    /// it is coarser (0.5 m on 3 km by 1 km), and one cell of 25 painted again made all of it darker:
+    /// two passes a centimetre over each other had a stepped dark strip half a metre wide along their
+    /// seam, twenty times the ground painted twice (#1067). Half, as the painted area's edge is cut
+    /// where a display cell is half painted. The same 0.1 m cell painted a third time counts again.
+    /// Caller holds _coverageLock.
+    /// </summary>
+    private bool HalfPaintedAgain(int px, int py, long at)
+    {
+        var (ce0, ce1) = DetectionRange(px);
+        var (cn0, cn1) = DetectionRange(py);
+        int cells = (ce1 - ce0) * (cn1 - cn0);
+        if (cells <= 1) return true;
+        if (!ReferenceEquals(_againCountsFor, _displayPixels))
+        {
+            if (_againCounts?.LongLength == _displayPixels!.LongLength) Array.Clear(_againCounts);
+            else _againCounts = new byte[_displayPixels.LongLength];
+            _againCountsFor = _displayPixels;
+        }
+        int count = _againCounts![at];
+        if (count < byte.MaxValue) _againCounts[at] = (byte)++count;
+        return count >= Math.Min(byte.MaxValue, (cells + 1) / 2);
     }
 
     /// <summary>Expand the dirty rect to include the given display pixel. Caller holds lock.</summary>
@@ -1420,6 +1467,7 @@ public class CoverageMapService : ICoverageMapService
             // Clear display pixel buffer and detection bits in lockstep
             if (_displayPixels != null)
                 Array.Clear(_displayPixels, 0, _displayPixels.Length);
+            _againCountsFor = null;
             ExpandDirtyAll();
             _newCellsServer.Clear();
             if (_detectionBits != null)
@@ -1438,6 +1486,7 @@ public class CoverageMapService : ICoverageMapService
             // Clear tracking state (not _activeSections, see above)
             _lastEdgesPerSection.Clear();
             ClearEdges();
+            _directionMarks.Clear();
 
             // Reset totals
             _totalWorkedArea = 0;
@@ -1590,6 +1639,7 @@ public class CoverageMapService : ICoverageMapService
             Array.Clear(_displayPixels, 0, _displayPixels.Length);
         else
             _displayPixels = new ushort[totalDisplayPixels];
+        _againCountsFor = null;
         _dirtyValid = false;
 
         // A new field (or reopen) replaces the coverage: the next save rewrites every tile.
@@ -1717,6 +1767,7 @@ public class CoverageMapService : ICoverageMapService
                 Array.Clear(_displayPixels, 0, _displayPixels.Length);
             else
                 _displayPixels = new ushort[total];
+            _againCountsFor = null;
             _dirtyValid = false;
             RepaintDisplayFromDetection();
         }
@@ -2049,7 +2100,8 @@ public class CoverageMapService : ICoverageMapService
         ushort[]? DisplayPixels, int DisplayOriginX, int DisplayOriginY, int DisplayWidth, int DisplayHeight,
         double DisplayCellSize, double TotalWorkedArea,
         double MinE, double MaxE, double MinN, double MaxN,
-        bool DetectFull, bool DisplayFull, HashSet<long> DetectKeys, HashSet<long> DisplayKeys);
+        bool DetectFull, bool DisplayFull, HashSet<long> DetectKeys, HashSet<long> DisplayKeys,
+        DirectionMark[]? Marks);
 
     public void SaveToFile(string fieldDirectory)
     {
@@ -2078,7 +2130,11 @@ public class CoverageMapService : ICoverageMapService
                     _displayPixels, _displayOriginX, _displayOriginY, _displayWidth, _displayHeight,
                     _displayCellSize, _totalWorkedArea,
                     _fieldMinE, _fieldMaxE, _fieldMinN, _fieldMaxN,
-                    detectFull, displayFull, _dirtyDetectTiles, _dirtyDisplayTiles);
+                    detectFull, displayFull, _dirtyDetectTiles, _dirtyDisplayTiles,
+                    // The direction markers go with the tiles: all of them, when they changed
+                    // or the folder is another one.
+                    _directionMarks.Unsaved || newTarget ? _directionMarks.From(0) : null);
+                _directionMarks.Unsaved = false;
                 _dirtyDetectTiles = new HashSet<long>();
                 _dirtyDisplayTiles = new HashSet<long>();
                 _lastDetectTileKey = _lastDisplayTileKey = long.MinValue;
@@ -2098,6 +2154,7 @@ public class CoverageMapService : ICoverageMapService
                     _dirtyDisplayTiles.UnionWith(save.DisplayKeys);
                     _detectFullSave |= save.DetectFull;
                     _displayFullSave |= save.DisplayFull;
+                    _directionMarks.Unsaved |= save.Marks != null;
                 }
                 throw;
             }
@@ -2164,6 +2221,9 @@ public class CoverageMapService : ICoverageMapService
                 removed++;
             }
         }
+
+        if (s.Marks != null)
+            DirectionMarks.Write(store.Root, s.Marks);
 
         // Tiles land before the manifest, which switches the display folder and carries the area.
         store.CommitTiles();
@@ -2257,6 +2317,7 @@ public class CoverageMapService : ICoverageMapService
         string dir = Path.GetFullPath(fieldDirectory);
         var store = new CoverageTileStore(dir);
         bool hasDetectionBits, hasSectionDisplay, fromTiles = false, fromOldFiles = false;
+        IReadOnlyList<DirectionMark> marks = Array.Empty<DirectionMark>();
 
         // A newer build's coverage: shown as none and never saved, so it stays as that build left it.
         _newerFormatDirectory = null;
@@ -2282,6 +2343,12 @@ public class CoverageMapService : ICoverageMapService
             EnsureBoundsHold(manifest.MinE, manifest.MaxE, manifest.MinN, manifest.MaxN);
             (hasDetectionBits, hasSectionDisplay) = LoadTiles(store, manifest);
             fromTiles = hasDetectionBits;
+            try { marks = DirectionMarks.Read(store.Root); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The worked area is what matters: it opens without its direction markers.
+                Console.WriteLine($"[Coverage] The direction markers could not be read: {ex.Message}");
+            }
         }
         else
         {
@@ -2307,6 +2374,7 @@ public class CoverageMapService : ICoverageMapService
             // The ribbons were laid over the coverage the load replaced: the perimeter walk lets
             // go of a vertex once worked ground is outside it, which holds only while coverage grows.
             ClearEdges();
+            _directionMarks.Replace(marks);
             // Without display tiles (lost, or never written) draw the worked area from detection.
             if (hasDetectionBits && !hasSectionDisplay)
             {
@@ -2403,6 +2471,7 @@ public class CoverageMapService : ICoverageMapService
             Array.Clear(_detectionBits);
             if (_marginOnlyBits != null) Array.Clear(_marginOnlyBits);
             Array.Clear(_displayPixels);
+            _againCountsFor = null;
 
             const int n = CoverageTileStore.DetectTileCells, rowBytes = n / 8;
             int stride = _bitmapWidth / 8;

@@ -16,6 +16,7 @@ function renderSkia(canvas, rp) {
   drawCoverageSk(canvas);
   Applied.draw(canvas); // the worked area in the colours of the rate applied (js/applied.js, lud86 fork)
   drawCoverageEdgeSk(canvas); // crisp vector perimeter over the raster (server-fed)
+  drawDirectionMarksSk(canvas); // the way each pass was driven (the Direction Markers switch)
   drawGridSk(canvas);
   const outOfBounds = !!(tick && tick.op && tick.op.outOfBounds); // #494
   if (scene) {

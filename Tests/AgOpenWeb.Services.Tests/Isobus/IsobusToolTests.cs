@@ -414,12 +414,12 @@ public class IsobusToolTests
     }
 
     // Its opening and closing points on the terminal's page (Yara: 39 and -2, ICL TSP: 36 and 0, ICS KCL: 30 and 4), the
-    // boom's place and the working length to the task controller.
-    [TestCase(39.0, -2.0, 21.75, 20.75)]
-    [TestCase(30.0, 4.0, 12.75, 14.75)]
-    public void A_spreaders_lines_come_from_its_switching_points(double on, double off, double opens, double closes)
+    // boom's place and the times to the task controller. Not named ZA-TS: only the points give the lines.
+    [TestCase(39.0, -2.0, 21.75, 20.75, 1000, 1300)]
+    [TestCase(30.0, 4.0, 12.75, 14.75, 1600, 1000)]
+    public void A_spreaders_lines_come_from_its_switching_points(double on, double off, double opens, double closes, int onTime, int offTime)
     {
-        var p = new Pool(7, "ZA-TS");
+        var p = new Pool(7, "Epandeur");
         int root = p.Element(1, "d", 0);
         p.Element(6, "c", root, (157, 3));
         int half = p.Element(2, "f", root);
@@ -430,8 +430,8 @@ public class IsobusToolTests
         void Places()
         {
             for (int i = 0; i < 2; i++) { Say(3 + i, 134, -15000 - 1000 * i); Say(3 + i, 135, i == 0 ? -9000 : 9000); Say(3 + i, 67, 18000); }
-            Say(2, 134, (int)(-furthest * 1000)); Say(2, 226, (int)Math.Round(Math.Abs(opens - closes) * 1000));
-            Say(2, 205, 1000); Say(2, 206, 1010); // no distance in them: only the points tell
+            Say(2, 134, (int)(-furthest * 1000)); Say(2, 226, 0); // a working length that fits nothing: not used
+            Say(2, 205, onTime); Say(2, 206, offTime);
         }
         void Point(int number, double m, int plus)
         {
@@ -447,32 +447,73 @@ public class IsobusToolTests
         // the sections: 15 and 16 m behind; the middle, 16 m, is where the lines are
         Assert.That((SectionShift.OpenOf(1), SectionShift.Of(1), SectionShift.OpenOf(0), SectionShift.Of(0)), Is.EqualTo((-opens, -closes, 1 - opens, 1 - closes)));
         Assert.That(SectionShift.Times, Is.EqualTo((1.0, 1.0)), "the shorter one");
-        Assert.That(s.StateJson(), Does.Contain("\"lines\""));
+        Assert.That(s.StateJson(), Does.Contain("\"lines\"").And.Contain("\"linesTimed\":false"));
 
         // Another start: the points are not said again, the same pattern is known.
         s.Dispose(); _live = new LiveGeometry(() => _now);
         _live.Heard(0x18EEFFA0, BitConverter.GetBytes(7UL), true); Places();
         s = Service(); Run(s, 2, 6000);
         Assert.That(SectionShift.OpenOf(1), Is.EqualTo(-opens));
-        // Another fertiliser whose points aren't known: one line again.
+        // Another fertiliser whose points aren't known: one line again, with both its times.
         Say(2, 134, -30000); Run(s, 2, 1000);
-        Assert.That((SectionShift.Opens, SectionShift.Times), Is.EqualTo(((double[]?)null, ((double, double)?)null)));
+        Assert.That(SectionShift.Opens, Is.Null);
+        Assert.That(SectionShift.Times, Is.EqualTo((onTime / 1000.0, Math.Min(onTime, offTime) / 1000.0)));
     }
 
-    [TestCase(1000, 1300, 21.75, 20.75)] // the longer time is to close: that line is the one ahead
-    [TestCase(1300, 1000, 20.75, 21.75)]
-    [TestCase(1000, 1050, null, null)]   // said before the fertiliser changed: 20 m/s
-    public void A_spreaders_lines_are_told_by_its_times_when_its_points_are_not_said(int on, int off, double? opens, double? closes)
+    private ImplementPool Spreader(string name, params int[] sections)
     {
-        var p = new Pool(7, "ZA-TS");
+        var p = new Pool(7, name);
         int root = p.Element(1, "d", 0);
         p.Element(6, "c", root, (157, 3));
-        int half = p.Element(2, "f", root);
-        for (int i = 0; i < 2; i++) p.Element(4, "s", half);
-        var pool = ImplementPool.Parse(p.Bytes);
+        int whole = p.Element(2, "f", root);
+        foreach (int _ in sections) p.Element(4, "s", whole);
+        File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "tc", "7")).FullName, "L.ddop"), p.Bytes);
         _live.Heard(0x18EEFFA0, BitConverter.GetBytes(7UL), true);
-        Say(2, 134, -21750); Say(2, 226, 1000); Say(2, 205, on); Say(2, 206, off);
+        for (int i = 0; i < sections.Length; i++) { Say(3 + i, 134, sections[i]); Say(3 + i, 135, i == 0 ? -9000 : 9000); Say(3 + i, 67, 18000); }
+        return ImplementPool.Parse(p.Bytes);
+    }
+
+    // The working length (DDI 226) not said or wrong: the times give the distance between the lines, made at 12 km/h.
+    [TestCase("ZA-TS", -21750, null, 1000, 1300, 21.75, 20.75)] // the longer time is to close: that line is the one ahead
+    [TestCase("ZA-TS", -21750, -1000, 1300, 1000, 20.75, 21.75)]
+    [TestCase("ZA-TS", -16750, 0, 1000, 1000, 16.75, 16.75)]    // urea, 31/12/2026
+    [TestCase("ZA-TS", -16750, 0, 2200, 1000, 12.75, 16.75)]    // Nexen 42-9, the same day
+    [TestCase("ZA-TS", -16750, 4000, 0, 0, null, null)]         // no times
+    [TestCase("Arland", -5000, null, 1000, 500, null, null)]    // a sprayer's times are only what its valves take
+    public void A_spreaders_lines_are_told_by_its_times_when_its_points_are_not_said(string name, int boom, int? length, int on, int off, double? opens, double? closes)
+    {
+        var pool = Spreader(name, -15000, -16000);
+        Say(2, 134, boom); Say(2, 205, on); Say(2, 206, off);
+        if (length is { } l) Say(2, 226, l);
+        Say(21, 134, -18750); Say(22, 134, -18750); // its halves still say the fertiliser before: the whole boom counts
         Assert.That(_live.TimedLines(pool), Is.EqualTo(opens is { } o ? new LiveGeometry.Lines(o, closes!.Value) : (LiveGeometry.Lines?)null));
+    }
+
+    // Nexen 42-9 (30 / 2 m) on 31/12/2026, its page open, after urea (34 / 2): the same line furthest behind.
+    [Test]
+    public void The_lines_follow_the_fertiliser_with_or_without_its_page()
+    {
+        Spreader("ZA-TS", -15000, -16000);
+        void Shown(int number, int value)
+        {
+            var d = new byte[8]; d[0] = 0xA8; d[3] = 0xFF;
+            BinaryPrimitives.WriteUInt16LittleEndian(d.AsSpan(1), (ushort)number); BinaryPrimitives.WriteInt32LittleEndian(d.AsSpan(4), value);
+            _live.Heard(0x1CE726A0, d, true);
+        }
+        Say(2, 134, -16750); Say(2, 226, 0); Say(2, 205, 1000); Say(2, 206, 1000); Shown(348, 1020); Shown(347, 340);
+        var s = Service(); Run(s, 2, 6000);
+        void Lines(double opens, double closes, bool isTimed, string why)
+        {
+            Run(s, 2, 1000);
+            Assert.That((SectionShift.OpenOf(1), SectionShift.Of(1)), Is.EqualTo((-opens, -closes)), why);
+            Assert.That(SectionShift.Times, Is.EqualTo((1.0, 1.0)), why);
+            Assert.That(s.StateJson(), Does.Contain("\"linesTimed\":" + (isTimed ? "true" : "false")), why);
+        }
+        Lines(16.75, 16.75, false, "urea, by its points");
+        Say(2, 205, 2200);
+        Lines(12.75, 16.75, true, "Nexen chosen, its page not opened: urea's points no longer count");
+        Shown(347, 300);
+        Lines(12.75, 16.75, false, "its page opened");
     }
 
     [Test]

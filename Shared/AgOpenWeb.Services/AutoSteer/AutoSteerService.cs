@@ -677,6 +677,10 @@ public class AutoSteerService : IAutoSteerService
             // Start the freshness clock now so the first cycle after engaging has the
             // full limit to deliver guidance.
             Volatile.Write(ref _lastGuidanceTicks, Stopwatch.GetTimestamp());
+            // The wheels straight until this engagement's own guidance comes, as on a track, which leaves 0 while AutoSteer
+            // is off. Contour and a recorded path write no angle then: the last one of the engagement before, a tight turn
+            // maybe, was steered to until the next fix, or for a second with no contour line near (#1324).
+            if (!_isEngaged) { _state.SteerAngle = 0; _engagedAnew = true; }
             _isEngaged = true;
             _state.IsAutoSteerEngaged = true;
         }
@@ -869,8 +873,10 @@ public class AutoSteerService : IAutoSteerService
         // stop updating the steer angle sent in PGN 254, so the motor holds instead of
         // hunting. Off when not engaged, paused or reversing (#110).
         var a = _configStore.AutoSteer;
+        bool first = _engagedAnew; // this engagement's first angle is always taken (the one sent until now is straight ahead)
+        if (first) { _engagedAnew = steerAngle == 0; _deadZoneSince = null; } // 0 is what is sent already, and what a cycle begun before the engage gives
         bool steering = _state.IsAutoSteerEngaged && !_state.IsSteerPaused && !_isReverse;
-        if (steering && a.DeadzoneHeading > 0
+        if (steering && !first && a.DeadzoneHeading > 0
             && Math.Abs(steerAngle - _state.ActualSteerAngle) < a.DeadzoneHeading)
         {
             _deadZoneSince ??= Stopwatch.GetTimestamp();
@@ -885,6 +891,7 @@ public class AutoSteerService : IAutoSteerService
     }
 
     private long? _deadZoneSince;
+    private volatile bool _engagedAnew; // no angle of this engagement's guidance yet
     private bool _isReverse;
 
     /// <summary>True while the deadzone is holding the sent steer angle (#110).</summary>
@@ -962,6 +969,8 @@ public class AutoSteerService : IAutoSteerService
                     // Publish the parsed fix to GpsService. This is the sole event the
                     // cycle worker listens to; everything else runs there.
                     PublishGpsData();
+                    // No position, no cycle (GpsData.HasPosition): the state's readers get the roll from here.
+                    if (_state.FixQuality <= 0) NotifyStateUpdated();
                 }
             }
         }

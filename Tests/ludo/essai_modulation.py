@@ -194,7 +194,7 @@ try:
             page.evaluate("() => { const a=Applied.state; Applied.state=x=>{window.__ap=JSON.stringify(x); a(x)}; }"); ap = lambda: json.loads(page.evaluate('window.__ap||"{}"'))
             dit = lambda el, ddi, v: can.send(struct.pack('<IB3x8s', 0x8CCB8100 | adr, 8, bytes([el << 4 & 255 | 3, el >> 4]) + struct.pack('<Hi', ddi, v)))
             point = lambda n, v: can.send(struct.pack('<IB3x8s', 0x9CE72600 | adr, 8, bytes([0xA8]) + struct.pack('<HBi', n, 255, v)))
-            for d in ((2, 134, -14750), (2, 226, 2000), (2, 205, 1000), (2, 206, 1010)): dit(*d)
+            for d in ((2, 134, -14750), (2, 205, 1600), (2, 206, 1000)): dit(*d)
             point(347, 300); point(348, 1040)
             attendre('ligne d’ouverture à 12,75 m, de fermeture à 14,75 m', lambda: it().get('lines') == {'on': 12.75, 'off': 14.75} and it()['delays'].get('useOn') == 1)
             doses_ep = [20000, 15000]; parle = True

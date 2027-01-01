@@ -130,7 +130,8 @@ The map is drawn by the web client with CanvasKit (Skia compiled to WebAssembly,
 frames (`WireCodec` on the host, `transport.js` on the client): a 10 Hz `Tick` (pose, cross-track,
 sections), the `Scene` (tracks, boundary, imagery extent), `Config`, `Status`, coverage as an
 init, a seed of runs along each row (one entry a cell made a 40 ha job one 77 MB frame, #1105) and
-incremental cell deltas, and smaller frames for dialogs, prompts, sounds and toasts.
+incremental cell deltas, its direction markers (#1304: a mark every 60 m of a painted strip, a run of sections painting side by side, kept in the
+job's `coverage/directions.csv`, drawn with Direction Markers on), and smaller frames for dialogs, prompts, sounds and toasts.
 Position between ticks is extrapolated client-side (`RENDER_DELAY`); the pose estimator on the
 host does the same for the 100 Hz control loop.
 Long lines cost the most to draw: Skia strokes a bent, anti-aliased path through a CPU mask the
@@ -527,7 +528,10 @@ an accepted issue first, the whole feature in one PR, its own tests (a fix's tes
 raised, and the author fixes what review finds. After Release 1 a contributor's PR also carries a signed, clean
 harness round as its last commit (`Docs/HARNESS_ROUND.md`); a maintainer's does not (`harness-report.yml` lists
 the maintainers): the maintainers fix what the nightly harnesses find in their own work, and run a round on a
-risky change by choice. An agent working for a contributor tells its user
+risky change by choice. A PR that changes the navigation (`Services/YouTurn/`, `Services/Track/`,
+`Services/Pipeline/`, `Models/Guidance/`, `Models/Track/`) carries its author's walk report of the planner's corpus,
+develop against the PR with every difference explained, now and for everyone (rule 8; `Docs/HARNESS_ROUND.md`):
+the maintainers don't run walks for another's PR. An agent working for a contributor tells its user
 these rules before it opens a PR.
 
 ## Testing
