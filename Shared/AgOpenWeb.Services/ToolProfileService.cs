@@ -123,6 +123,17 @@ public class ToolProfileService : IToolProfileService
         store.Tool.LookAheadOffSetting = dt.LookAheadOffSetting;
         store.Tool.TurnOffDelay = dt.TurnOffDelay;
         store.Tool.MinCoverage = dt.MinCoverage;
+        // lud86 fork
+        store.Tool.OnCorrection = dt.OnCorrection;
+        store.Tool.OffCorrection = dt.OffCorrection;
+        store.Tool.OverlapTolerance = dt.OverlapTolerance;
+        store.Tool.BoundaryTolerance = dt.BoundaryTolerance;
+        store.Tool.CloseCoverage = dt.CloseCoverage;
+        store.Tool.IsSteeredAxle = dt.IsSteeredAxle;
+        store.Tool.SteeredAxleAngle = dt.SteeredAxleAngle;
+        store.Tool.AssociatedCommand = dt.AssociatedCommand;
+        store.Tool.AssociatedOn = dt.AssociatedOn;
+        store.Tool.AssociatedOff = dt.AssociatedOff;
         store.Tool.IsMultiColoredSections = dt.IsMultiColoredSections;
         store.Tool.SectionColors = dt.SectionColors;
         store.Tool.SingleCoverageColor = dt.SingleCoverageColor;
