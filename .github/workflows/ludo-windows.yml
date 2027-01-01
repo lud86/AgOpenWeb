@@ -15,7 +15,7 @@ on:
 
 concurrency:
   group: ludo-windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'schedule' }} # la mise à jour de la nuit attend une publication en cours
 
 permissions:
   contents: write
@@ -50,7 +50,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "official=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
           echo "date=$(git log -1 --format=%cd --date=format:'%d/%m/%Y' FETCH_HEAD)" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && gh release view "$TAG" >/dev/null 2>&1; then
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null | grep -q apk; then # complète seulement
             echo "Rien de nouveau : $TAG existe déjà."
             echo "build=false" >> "$GITHUB_OUTPUT"
             exit 0
