@@ -256,14 +256,15 @@ public sealed partial class IsobusToolService : IDisposable
 
     private double _toolBehind; // where the tool is by the implement's description, m behind the coupling
     private LiveGeometry.Lines? _lines;
+    private bool _linesTimed; // from its times: its switching points weren't said for this fertiliser
     private double Curve() => _behind is { Length: > 0 } b ? b.Max() - b.Min() : 0;
 
     // The implement's own times in place of the tool's look ahead. A spreader's longer one holds the distance between its two
-    // lines as well, which counts already; with one line known for it, the tool's settings stay. Two zeros: nobody set them.
+    // lines as well, which counts already. Two zeros: nobody set them.
     private (double On, double Off)? UsedTimes()
     {
         if (!InUse() || _live.Delays(_found!.Pool) is not { } said || said.On + said.Off <= 0) return null;
-        if (Curve() > 0.05) return _lines == null ? null : (Math.Min(said.On, said.Off), Math.Min(said.On, said.Off));
+        if (_lines != null) return (Math.Min(said.On, said.Off), Math.Min(said.On, said.Off));
         double on = Math.Max(0, said.On + _store.Tool.OnCorrection / 1000.0), off = Math.Max(0, said.Off + _store.Tool.OffCorrection / 1000.0);
         return (on, Math.Min(on, off)); // looking further ahead to close than to open, no section would ever open
     }
@@ -275,11 +276,13 @@ public sealed partial class IsobusToolService : IDisposable
     // with this same pattern are kept.
     private LiveGeometry.Lines? FindLines()
     {
-        var (furthest, between) = _live.Said(_found!.Pool);
-        if (furthest == null) return null;
+        _linesTimed = false;
+        if (_live.Furthest(_found!.Pool) is not { } furthest) return null;
         string key = string.Create(CultureInfo.InvariantCulture, $"{Hex(_found.Pool.Name)} {furthest:0.00} {_behind!.Max():0.00}");
-        if ((_live.SwitchLines(_found.Pool, _found.Layout.Width) ?? _live.TimedLines(_found.Pool)) is { } said)
+        var points = _live.SwitchLines(_found.Pool, _found.Layout.Width);
+        if ((points ?? _live.TimedLines(_found.Pool)) is { } said)
         {
+            _linesTimed = points == null;
             if (_keptLines.TryGetValue(key, out var had) && had[0] == said.On && had[1] == said.Off) return said;
             _keptLines[key] = new[] { said.On, said.Off };
             try { File.WriteAllText(_linesFile, JsonSerializer.Serialize(_keptLines)); }
@@ -288,7 +291,7 @@ public sealed partial class IsobusToolService : IDisposable
         }
         if (!_keptLines.TryGetValue(key, out var kept)) return null;
         var lines = new LiveGeometry.Lines(kept[0], kept[1]);
-        return LiveGeometry.Agree(lines, furthest, between) ? lines : null;
+        return LiveGeometry.Agree(lines, furthest, _live.Delays(_found.Pool)) ? lines : null;
     }
 
     private Dictionary<string, double[]> ReadLines()
@@ -537,7 +540,7 @@ public sealed partial class IsobusToolService : IDisposable
                     w.WriteStartObject("pattern"); w.WriteNumber("near", Math.Round(behind.Min(), 1)); w.WriteNumber("far", Math.Round(behind.Max(), 1)); w.WriteNumber("moved", _moved); w.WriteEndObject();
                 }
                 if (SectionShift.Ahead is { } ahead) { w.WriteStartArray("ahead"); foreach (var a in ahead) w.WriteNumberValue(a); w.WriteEndArray(); }
-                if (_lines is { } lines) { w.WriteStartObject("lines"); w.WriteNumber("on", Math.Round(lines.On, 2)); w.WriteNumber("off", Math.Round(lines.Off, 2)); w.WriteEndObject(); }
+                if (_lines is { } lines) { w.WriteStartObject("lines"); w.WriteNumber("on", Math.Round(lines.On, 2)); w.WriteNumber("off", Math.Round(lines.Off, 2)); w.WriteEndObject(); w.WriteBoolean("linesTimed", _linesTimed); }
                 if (SectionShift.Edges is { Length: > 0 } sides)
                 {
                     w.WriteStartObject("sides"); w.WriteNumber("left", Math.Round(-sides[0].Left, 1)); w.WriteNumber("right", Math.Round(sides[^1].Right, 1)); w.WriteEndObject();
