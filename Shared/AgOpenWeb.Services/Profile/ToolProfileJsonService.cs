@@ -154,6 +154,9 @@ public static class ToolProfileJsonService
                 CloseCoverage = store.Tool.CloseCoverage,
                 IsSteeredAxle = store.Tool.IsSteeredAxle,
                 SteeredAxleAngle = store.Tool.SteeredAxleAngle,
+                AssociatedCommand = store.Tool.AssociatedCommand,
+                AssociatedOn = store.Tool.AssociatedOn,
+                AssociatedOff = store.Tool.AssociatedOff,
                 DefaultSectionWidth = store.Tool.DefaultSectionWidth,
                 SlowSpeedCutoff = store.Tool.SlowSpeedCutoff,
                 CoverageMargin = store.Tool.CoverageMargin,
@@ -242,6 +245,9 @@ public static class ToolProfileJsonService
         store.Tool.CloseCoverage = dto.Tool?.CloseCoverage ?? 100;
         store.Tool.IsSteeredAxle = dto.Tool?.IsSteeredAxle ?? false;
         store.Tool.SteeredAxleAngle = dto.Tool?.SteeredAxleAngle ?? 25;
+        store.Tool.AssociatedCommand = dto.Tool?.AssociatedCommand ?? 0;
+        store.Tool.AssociatedOn = dto.Tool?.AssociatedOn ?? 0;
+        store.Tool.AssociatedOff = dto.Tool?.AssociatedOff ?? 0;
         store.Tool.MinCoverage = dto.Tool?.MinCoverage ?? 100;
         store.Tool.IsMultiColoredSections = dto.Tool?.IsMultiColoredSections ?? false;
         // Single-color coverage: default matches the in-memory ToolConfig
@@ -386,6 +392,9 @@ public static class ToolProfileJsonService
         public int? CloseCoverage { get; set; }
         public bool? IsSteeredAxle { get; set; }
         public double? SteeredAxleAngle { get; set; }
+        public int? AssociatedCommand { get; set; }
+        public double? AssociatedOn { get; set; }
+        public double? AssociatedOff { get; set; }
         public double? DefaultSectionWidth { get; set; }
         public double? SlowSpeedCutoff { get; set; }
         public double? CoverageMargin { get; set; }

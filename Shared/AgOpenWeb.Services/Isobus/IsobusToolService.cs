@@ -155,9 +155,9 @@ public sealed partial class IsobusToolService : IDisposable
             long now = _now();
             Recognise(ref work);
             bool alive = now - _heard < AliveMs;
-            var counts = _counts.Where(c => c.Key > 0 && now - c.Value < AliveMs).Select(c => c.Key).ToList();
+            var counts = _counts.Where(c => c.Key > (HasTank ? 1 : 0) && now - c.Value < AliveMs).Select(c => c.Key).ToList();
             // Without sections an implement is still known by the dosers it lists.
-            int count = !alive ? -1 : counts.Count > 0 ? counts[0] : _names.Count > 0 ? 0 : -1;
+            int count = !alive ? -1 : counts.Count > 0 ? counts[0] : _names.Count > 0 && !HasTank ? 0 : -1;
             // The task controller reports none for a moment while its implements reconnect.
             if (counts.Count > 0) _sections = now;
             else if (alive && _count > 0 && now - _sections < GoneMs) count = _count;
@@ -310,7 +310,7 @@ public sealed partial class IsobusToolService : IDisposable
     private void Recognise(ref Action? work)
     {
         if (_found != null || _applying || _known.Count == 0) return;
-        var there = _known.Where(k => ulong.TryParse(k.Name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong n) && _live.IsThere(n)).ToList();
+        var there = _known.Where(k => ulong.TryParse(k.Name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong n) && _live.IsThere(n) && !(HasTank && Made(k)?.Widths.Length == 1)).ToList();
         if (there.Count != 1 || _recognised.Contains(there[0].Name) || _activity() != Activity.Idle) return;
         _recognised.Add(there[0].Name);
         var tool = there[0];
@@ -366,6 +366,12 @@ public sealed partial class IsobusToolService : IDisposable
         var name = Hex(f.Pool.Name);
         return _known.FirstOrDefault(k => k.Name == name && File.Exists(Path.Combine(_tools.ToolsDirectory, k.Profile + ".json")));
     }
+
+    /// <summary>The tool was made for an implement with sections.</summary>
+    public bool IsImplementTool(string profile) { lock (_lock) return _known.Any(k => k.Profile == profile && Made(k)?.Widths.Length > 1); }
+
+    // The tool in use has an ISOBUS tank (AssociatedToolService): the implement with one section is that tank, never the tool.
+    private bool HasTank => _store.Tool.AssociatedCommand == ToolConfig.IsobusTank && _store.NumSections > 1;
 
     private static string Hex(ulong name) => name.ToString("X16", CultureInfo.InvariantCulture);
 

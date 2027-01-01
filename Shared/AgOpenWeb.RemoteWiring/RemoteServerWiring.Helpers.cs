@@ -181,6 +181,17 @@ public static partial class RemoteServerWiring
             case "tool.closeCoverage": if (I(out var tl5)) tool.CloseCoverage = tl5; return;
             case "tool.isSteeredAxle": tool.IsSteeredAxle = B(); return;
             case "tool.steeredAxleAngle": if (D(out var tl6)) tool.SteeredAxleAngle = tl6; return;
+            case "tool.associatedCommand":
+                if (!I(out var tl7)) return;
+                // The first time, its times start as the tool's own.
+                if (tl7 != 0 && tool.AssociatedOn == 0 && tool.AssociatedOff == 0)
+                {
+                    var (on, off) = AgOpenWeb.Services.Section.SectionShift.Times ?? (tool.LookAheadOnSetting, tool.LookAheadOffSetting);
+                    tool.AssociatedOn = Math.Min(10, Math.Round(on, 1)); tool.AssociatedOff = Math.Min(10, Math.Round(off, 1));
+                }
+                tool.AssociatedCommand = tl7; return;
+            case "tool.associatedOn": if (D(out var tl8)) tool.AssociatedOn = tl8; return;
+            case "tool.associatedOff": if (D(out var tl9)) tool.AssociatedOff = tl9; return;
             case "tool.offset": if (D(out var t8)) tool.Offset = t8; return;
             case "tool.overlap": if (D(out var t9)) tool.Overlap = t9; return;
             case "tool.trailingToolToPivotLength": if (D(out var t10)) tool.TrailingToolToPivotLength = t10; return;

@@ -101,7 +101,7 @@ const ShareScreen = (() => {
     hitchHint();
     if (!shown() || (document.activeElement && document.activeElement.id === 'tc-address')) return; // being typed in
     const t = T(), iso = statusBar && statusBar.isobus, dosers = RateMap.lines(), cells = iso ? iso.reported : [];
-    const { event, said, ...rest } = s || {};
+    const { event, said, tank, ...rest } = s || {};
     const key = JSON.stringify([rest, iso && iso.sectionControl, cells, dosers, I18n.language, iHoldControl]);
     if (key === built) return;
     built = key;

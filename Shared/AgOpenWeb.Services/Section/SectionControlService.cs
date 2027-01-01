@@ -233,6 +233,7 @@ public class SectionControlService : ISectionControlService
         if (!ReferenceEquals(_edges, SectionShift.Edges)) RecalculateSectionPositions();
         var tool = _configStore.Tool;
         int numSections = NumSections;
+        _last = (toolPosition, toolHeading, speed);
         if (_taskController?.Status is { IsAlive: true, SectionCount: > 0 } implement)
         {
             _implementReports = true;
@@ -349,6 +350,67 @@ public class SectionControlService : ISectionControlService
             IsMappingOn = IsAnyMappingOn(),
             SectionBits = GetSectionBits()
         });
+    }
+
+    // ---- A tank that works through the rows (lud86 fork) ----
+
+    private (Vec3 Tool, double Heading, double Speed) _last; // the last Update's
+    private readonly bool[] _rowNeeded = new bool[ToolConfig.MaxSections];
+
+    /// <inheritdoc/>
+    public bool IsAnyRowNeeded(double secondsOn, double secondsOff)
+    {
+        bool isAny = false;
+        int count = NumSections;
+        for (int i = 0; i < count; i++)
+        {
+            _rowNeeded[i] = IsRowNeeded(i, secondsOn, secondsOff);
+            isAny |= _rowNeeded[i];
+        }
+        return isAny;
+    }
+
+    private bool IsRowNeeded(int index, double secondsOn, double secondsOff)
+    {
+        var row = _sectionStates[index];
+        var tool = _configStore.Tool;
+        if (row.ButtonState == SectionButtonState.On) return true;
+        var (at, heading, speed) = _last;
+        if (row.ButtonState == SectionButtonState.Off || _isReversing || speed < tool.SlowSpeedCutoff / 3.6) return false;
+        // The rows of a tool that doesn't work in one line have their own reckoning.
+        if (SectionShift.Ahead != null) return IsCommandedOn(row, Timing(tool).Off > 0);
+
+        var center = CenterAt(index, at, heading, 0);
+        double halfWidth = (row.PositionRight - row.PositionLeft) / 2;
+        // As the rows: nothing before they are in the field.
+        if (!IsRowIn(index, center, heading, halfWidth, 0)) return false;
+        double on = Math.Max(speed * secondsOn, MIN_LOOKAHEAD_FORWARD_DISTANCE_METERS), off = Math.Max(speed * secondsOff, MIN_LOOKAHEAD_FORWARD_DISTANCE_METERS);
+        // Closes earlier than it opens: a strip shorter than that would close it at once.
+        if (off > on) return IsRowToWork(index, center, heading, halfWidth, on, speed) && IsRowToWork(index, center, heading, halfWidth, off, speed);
+        const double Step = 0.5;
+        for (double d = off; d < on; d += Step)
+            if (IsRowToWork(index, center, heading, halfWidth, d, speed)) return true;
+        return IsRowToWork(index, center, heading, halfWidth, on, speed);
+    }
+
+    private bool IsRowIn(int index, Vec2 there, double heading, double halfWidth, double least)
+    {
+        var tool = _configStore.Tool;
+        if (!tool.IsSectionOffWhenOut) return GetSegmentBoundaryStatus(there, heading, halfWidth).InsidePercent is var inside && inside > 0 && inside >= least;
+        double tolerance = ToleranceOf(index, tool.BoundaryTolerance);
+        return SectionIsIn(there, heading, halfWidth, index == 0 ? tolerance : 0, index == NumSections - 1 ? tolerance : 0);
+    }
+
+    // The ground that far ahead of a row, by the thresholds that its own section opens and closes with.
+    private bool IsRowToWork(int index, Vec2 center, double heading, double halfWidth, double distance, double speed)
+    {
+        var tool = _configStore.Tool;
+        var there = ProjectForwardCurved(center, heading, distance, speed);
+        if (!IsRowIn(index, there, heading, halfWidth, 0.5) || SectionInHeadland(there, heading, halfWidth)) return false;
+        double covered = _coverageMapService.GetSegmentCoverageMulti(center, heading, halfWidth, distance, distance).Item2.CoveragePercent;
+        double tolerance = ToleranceOf(index, tool.OverlapTolerance);
+        if (_rowNeeded[index]) return covered < CloseThreshold(tool) || (tolerance > 0 && covered * 2 * halfWidth <= tolerance);
+        return covered < (tool.MinCoverage > 0 ? tool.MinCoverage / 100.0 : DEFAULT_COVERAGE_THRESHOLD) && !(tolerance > 0 && (1 - covered) * 2 * halfWidth <= tolerance);
     }
 
     // ---- An ISOBUS implement's own lines and times (lud86 fork) ----

@@ -91,7 +91,7 @@ jobs:
       - name: Tester les modifications du fork
         if: steps.merge.outputs.build == 'true'
         run: |
-          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService|RateMapTests|AppliedMapTests|IsobusToolTests|AuxMemoryTests|TaskControllerLauncherTests|LocalIsoBridgeTests|SectionShiftTests|SectionControl|SteeredAxleTests|ToolPosition|ToolProfile|IsobusTaskController"
+          dotnet test Tests/AgOpenWeb.Services.Tests/ -p:DesktopOnly=true --filter "DataFolderChoiceTests|SettingsService|RateMapTests|AppliedMapTests|IsobusToolTests|AssociatedToolTests|AuxMemoryTests|TaskControllerLauncherTests|LocalIsoBridgeTests|SectionShiftTests|SectionControl|SteeredAxleTests|ToolPosition|ToolProfile|IsobusTaskController"
           dotnet test Tests/AgOpenWeb.RemoteServer.Tests/ -p:DesktopOnly=true
 
       - name: Essayer le choix de dossier dans l'application
@@ -124,6 +124,11 @@ jobs:
           }
           tc tc lud86/AOG-TaskController officiel/isobridge-tc
           essai tc
+          # La cuve associée au semoir, dans un dossier à part.
+          sleep 5; mkdir -p "$RUNNER_TEMP/essai-cuve"
+          python3 -u Tests/ludo/essai_cuve.py "$RUNNER_TEMP/app" "$(find "$RUNNER_TEMP/tc/build" -type f -name AOG-TaskController | head -1)" \
+            "$(find "$RUNNER_TEMP/tc/build" -type f -name aog_virtual_implement | head -1)" "$RUNNER_TEMP/essai-cuve"
+          sleep 5
           # Celui qui commande chaque rampe d'un outil à plusieurs produits (pas encore dans le develop officiel au 26/12/2026).
           tc rampes AgOpenGPS-Official/AOG-TaskController feature/per-boom-section-control || tc rampes AgOpenGPS-Official/AOG-TaskController develop
           sleep 5

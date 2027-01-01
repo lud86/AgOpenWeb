@@ -123,6 +123,9 @@ public interface IAutoSteerService
     /// </summary>
     void SendLoopbackPgns(bool hasActiveField);
 
+    /// <summary>Send the section widths (PGN 235) to the rate controllers again, as they get them (lud86 fork).</summary>
+    void ResendLoopbackSectionWidths();
+
     /// <summary>
     /// A field opened or closed (the GPS pipeline's flag). The control loop sends PGN 229 to the
     /// modules only while a field is open, as AgOpenGPS sends it only with a job started, and one with

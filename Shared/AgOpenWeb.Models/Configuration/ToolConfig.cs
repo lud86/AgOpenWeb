@@ -190,6 +190,14 @@ public class ToolConfig : SettingsObject
     private double _steeredAxleAngle = 25;
     public double SteeredAxleAngle { get => _steeredAxleAngle; set => Set(ref _steeredAxleAngle, value); }
 
+    // A tank that works through this tool's rows (lud86 fork): what commands it, and its own times in s ahead of them.
+    public const int NoTank = 0, IsobusTank = 1, RateControllerTank = 2;
+    private int _associatedCommand;
+    public int AssociatedCommand { get => _associatedCommand; set => Set(ref _associatedCommand, value); }
+    private double _associatedOn, _associatedOff;
+    public double AssociatedOn { get => _associatedOn; set => Set(ref _associatedOn, value); }
+    public double AssociatedOff { get => _associatedOff; set => Set(ref _associatedOff, value); }
+
     // Section configuration
     private int _minCoverage = 100; // as the profile readers and AgOpenGPS (setVehicle_minCoverage)
     public int MinCoverage

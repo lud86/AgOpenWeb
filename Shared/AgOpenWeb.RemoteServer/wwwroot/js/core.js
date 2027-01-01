@@ -521,7 +521,7 @@ const transport = RemoteTransport.create({
   onVt(m, t) { Vt.message(m, t); },
   onRateMap(s) { RateMap.state(s); }, // js/rate-map.js
   onApplied(s) { Applied.state(s); }, // js/applied.js
-  onIsobusTool(s) { ShareScreen.tool(s); }, // js/share-screen.js
+  onIsobusTool(s) { ShareScreen.tool(s); Tank.state(s.tank); }, // js/share-screen.js, js/tank.js
   onVtImage(id, w, h, rgba) { Vt.image(id, w, h, rgba); },
   // Round-trip link probe reply: token is the performance.now() we sent in diag.ping, so
   // RTT = now − token measures the pure server↔client link (one client clock, no skew).

@@ -45,6 +45,14 @@ public interface ISectionControlService
     void Update(Vec3 toolPosition, double toolHeading, double vehicleHeading, double speed);
 
     /// <summary>
+    /// Whether a row is needed for a tank that feeds them all and has its own times (lud86 fork), by the rows' own rules
+    /// (buttons, speed, field, headland, worked ground) where the last <see cref="Update"/> put the tool. Called on the
+    /// control tick, after it.
+    /// </summary>
+    /// <param name="secondsOn">How long ahead the tank opens, s; <paramref name="secondsOff"/> how long ahead it closes.</param>
+    bool IsAnyRowNeeded(double secondsOn, double secondsOff);
+
+    /// <summary>
     /// Publish the field facts <see cref="Update"/> reads (boundary, headland line, field
     /// open, headland on). Called from the UI thread whenever one of them changes; the
     /// control-loop tick reads the latest whole record.

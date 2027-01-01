@@ -741,7 +741,7 @@ public static partial class RemoteServerWiring
                                 case var rate when rate.StartsWith("ratemap.", StringComparison.Ordinal) || rate.StartsWith("applied.", StringComparison.Ordinal):
                                     RateMapRemote.Command(rate, arg);
                                     return;
-                                case "isotool.use": case "isotool.update": case "tcrun.auto": case "tcrun.address":
+                                case "isotool.use": case "isotool.update": case "tank.widths": case "tcrun.auto": case "tcrun.address":
                                     IsobusToolRemote.Command(cmd, arg);
                                     return;
                                 // The data folder (lud86 fork): disk work, so not on this loop.

@@ -425,7 +425,7 @@ window.RemoteTransport = {
             isWorkSwitchEnabled: !!u8(), isWorkSwitchActiveLow: !!u8(), isWorkSwitchManualSections: !!u8(),
             isSteerSwitchEnabled: !!u8(), isSteerSwitchManualSections: !!u8(), totalWidth: f64(),
             onCorrection: i32(), offCorrection: i32(), overlapTolerance: f64(), boundaryTolerance: f64(), closeCoverage: i32(),
-            isSteeredAxle: !!u8(), steeredAxleAngle: f64(),
+            isSteeredAxle: !!u8(), steeredAxleAngle: f64(), associatedCommand: i32(), associatedOn: f64(), associatedOff: f64(),
           };
           const uturn = { style: i32(), extension: f64(), smoothing: i32(), radius: f64(), distanceFromBoundary: f64(), maxTurnLength: f64() };
           const tram = { passes: i32(), display: !!u8(), line: i32(), width: f64(), outerInverted: !!u8() };

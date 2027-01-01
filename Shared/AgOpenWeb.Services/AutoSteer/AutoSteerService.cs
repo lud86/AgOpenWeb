@@ -97,6 +97,7 @@ public class AutoSteerService : IAutoSteerService
     // Edits apply live, so a layout left unsaved (the panel or the page closed) is in use too:
     // it goes out once the section count and widths have stayed unchanged for a while.
     private byte[]? _lastSectionDimensions;
+    private byte[]? _lastLoopbackDimensions; // the same, or one section for a tank (lud86 fork)
     private readonly object _sectionDimensionsLock = new();
     private readonly Timer _sectionSettleTimer;
     private int _sectionSettleMs = 10_000;
@@ -190,6 +191,21 @@ public class AutoSteerService : IAutoSteerService
     public void SetTramLineService(ITramLineService tramLineService)
     {
         _tramLineService = tramLineService;
+    }
+
+    // A tank that works through the tool's rows (lud86 fork); null in a host without it.
+    private Isobus.AssociatedToolService? _associated;
+
+    /// <summary>Set the tank's service: its work runs at the end of each control tick's sends, and the rate
+    /// controllers' messages go through it. Once, before the services start.</summary>
+    public void SetAssociatedTool(Isobus.AssociatedToolService associated) => _associated = associated;
+
+    /// <inheritdoc />
+    public void ResendLoopbackSectionWidths()
+    {
+        if (!_isEnabled) return;
+        lock (_sectionDimensionsLock) _lastLoopbackDimensions = null;
+        SendSectionDimensions();
     }
 
     /// <summary>
@@ -299,7 +315,7 @@ public class AutoSteerService : IAutoSteerService
     private void OnConfigPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         _configEmitTimer.Change(_configEmitDelayMs, Timeout.Infinite);
-        if (sender is ToolConfig && e.PropertyName == nameof(ToolConfig.SectionWidths))
+        if (sender is ToolConfig && e.PropertyName is nameof(ToolConfig.SectionWidths) or nameof(ToolConfig.AssociatedCommand))
             _sectionSettleTimer.Change(_sectionSettleMs, Timeout.Infinite);
     }
 
@@ -455,7 +471,8 @@ public class AutoSteerService : IAutoSteerService
 
             case PgnNumbers.SWITCH_CONTROL: // 234 - remote section switches
                 // AgOpenGPS takes the 14-byte packet only, bytes 5-12 into mc.ss[1..8].
-                if (e.Data.Length == 14)
+                // RateController's (they have no source) are for the fertiliser alone while the tank is its own.
+                if (e.Data.Length == 14 && _associated?.IsOwnSwitch(e.Data) != true)
                 {
                     var ss = new byte[9];
                     Buffer.BlockCopy(e.Data, 5, ss, 1, 8);
@@ -767,8 +784,14 @@ public class AutoSteerService : IAutoSteerService
             if (force || _lastSectionDimensions == null || !pgn.AsSpan().SequenceEqual(_lastSectionDimensions))
             {
                 _udpService.SendToModules(pgn);
-                if (loopback) _udpService.SendToLoopback(pgn);
                 _lastSectionDimensions = pgn;
+            }
+            if (!loopback) return;
+            var heard = _associated?.ForRateController(pgn) ?? pgn;
+            if (force || _lastLoopbackDimensions == null || !heard.AsSpan().SequenceEqual(_lastLoopbackDimensions))
+            {
+                _udpService.SendToLoopback(heard);
+                _lastLoopbackDimensions = heard;
             }
         }
     }
@@ -1157,6 +1180,7 @@ public class AutoSteerService : IAutoSteerService
                 _udpService.SendToModules(PgnBuilder.BuildSection64Pgn(0, _toolTipSpeedTenths));
             }
         }
+        _associated?.Tick(_fieldOpen);
     }
 
     /// <summary>
@@ -1257,16 +1281,19 @@ public class AutoSteerService : IAutoSteerService
     public void SendLoopbackPgns(bool hasActiveField)
     {
         if (!_isEnabled) return;
-        _udpService.SendToLoopback(PgnBuilder.BuildAutoSteerPgn(ref _state));
+        SendSectionsToLoopback(PgnBuilder.BuildAutoSteerPgn(ref _state));
 
         // AgOpenGPS sends 239 and 229 only with a job started, and 229 whatever the section
         // count: a rate controller reads sections 1-16 from either.
         if (hasActiveField)
         {
             _udpService.SendToLoopback(BuildMachinePgn());
-            _udpService.SendToLoopback(PgnBuilder.BuildSection64Pgn(ref _state, _toolTipSpeedTenths));
+            SendSectionsToLoopback(PgnBuilder.BuildSection64Pgn(ref _state, _toolTipSpeedTenths));
         }
     }
+
+    // A rate controller that works a tank gets its one section in place of the rows (lud86 fork).
+    private void SendSectionsToLoopback(byte[] pgn) => _udpService.SendToLoopback(_associated?.ForRateController(pgn) ?? pgn);
 
     /// <summary>
     /// Build PGN 254, 239 and 229 from the current vehicle state and send what is due.

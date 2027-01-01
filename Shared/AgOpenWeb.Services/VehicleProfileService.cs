@@ -240,6 +240,8 @@ public class VehicleProfileService : IVehicleProfileService
         store.Tool.CloseCoverage = 100;
         store.Tool.IsSteeredAxle = false;
         store.Tool.SteeredAxleAngle = 25;
+        store.Tool.AssociatedCommand = 0;
+        store.Tool.AssociatedOn = store.Tool.AssociatedOff = 0;
         store.Tool.MinCoverage = 100;
         store.Tool.IsMultiColoredSections = false;
         store.Tool.IsSectionOffWhenOut = true;

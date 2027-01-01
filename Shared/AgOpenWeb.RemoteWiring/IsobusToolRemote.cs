@@ -19,6 +19,7 @@ internal static class IsobusToolRemote
 {
     private static IsobusToolService? _service;
     private static TaskControllerLauncher? _launcher;
+    private static IAutoSteerService? _steer;
 
     public static void Start(RemoteServerHost server, IServiceProvider services, MainViewModel vm)
     {
@@ -29,12 +30,16 @@ internal static class IsobusToolRemote
                 : vm.IsFieldOpen ? IsobusToolService.Activity.FieldOpen : IsobusToolService.Activity.Idle,
             work => ui.Post(work), AppDataRoot.Documents);
         _service = tool;
+        _steer = services.GetRequiredService<IAutoSteerService>();
+        // The tank that works through this tool's rows: a planter known from the bus must be there for it to run.
+        var tank = services.GetRequiredService<AssociatedToolService>();
+        tank.IsImplementTool = tool.IsImplementTool;
         var isobus = services.GetRequiredService<IIsobusTaskControllerService>();
         // A computer's work; on Android only the program inside the app can be run.
         var launcher = OperatingSystem.IsWindows() || (OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid()) || TaskControllerLauncher.Bundled != null
             ? new TaskControllerLauncher(AppDataRoot.Documents, () => isobus.Status.IsAlive) : null;
         _launcher = launcher;
-        string State() => launcher == null ? tool.StateJson() : tool.StateJson()[..^1] + ",\"run\":" + launcher.StateJson() + "}";
+        string State() => tool.StateJson()[..^1] + ",\"tank\":" + tank.StateJson() + (launcher == null ? "" : ",\"run\":" + launcher.StateJson()) + "}";
         server.IsobusTool = State;
         tool.Start();
         launcher?.Start();
@@ -54,6 +59,7 @@ internal static class IsobusToolRemote
         server.Stopped += () =>
         {
             timer.Dispose();
+            tank.IsImplementTool = null;
             tool.Dispose();
             launcher?.Dispose();
             LocalIsoBridge.Shared.Dispose();
@@ -67,7 +73,8 @@ internal static class IsobusToolRemote
 
     public static void Command(string cmd, string arg)
     {
-        if (cmd.StartsWith("tcrun.", StringComparison.Ordinal)) _launcher?.Command(cmd, arg); else _service?.Command(cmd);
+        if (cmd == "tank.widths") _steer?.ResendLoopbackSectionWidths();
+        else if (cmd.StartsWith("tcrun.", StringComparison.Ordinal)) _launcher?.Command(cmd, arg); else _service?.Command(cmd);
     }
 
     /// <summary>After the picker's <c>profile.rename</c> (kind, old and new name, tab-separated) went through.</summary>

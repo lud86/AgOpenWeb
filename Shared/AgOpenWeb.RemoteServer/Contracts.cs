@@ -505,7 +505,8 @@ public record ToolConfigDto(
     double TotalWidth,
     // lud86 fork
     int OnCorrection, int OffCorrection, double OverlapTolerance, double BoundaryTolerance, int CloseCoverage,
-    bool IsSteeredAxle, double SteeredAxleAngle);
+    bool IsSteeredAxle, double SteeredAxleAngle,
+    int AssociatedCommand, double AssociatedOn, double AssociatedOff);
 
 /// <summary>U-Turn tab (ConfigStore.Guidance). Style: 0 Omega, 1 Sagitta.</summary>
 public record UturnConfigDto(int Style, double Extension, int Smoothing, double Radius, double DistanceFromBoundary, double MaxTurnLength);

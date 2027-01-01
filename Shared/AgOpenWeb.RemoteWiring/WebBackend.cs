@@ -173,6 +173,8 @@ public sealed class WebBackend
         (sp.GetRequiredService<IAutoSteerService>() as Services.AutoSteer.AutoSteerService)?.SetTramLineService(sp.GetRequiredService<ITramLineService>());
         (sp.GetRequiredService<IAutoSteerService>() as Services.AutoSteer.AutoSteerService)?.SetToolPositionService(sp.GetRequiredService<IToolPositionService>());
         (sp.GetRequiredService<IAutoSteerService>() as Services.AutoSteer.AutoSteerService)?.SetSmartWasService(sp.GetRequiredService<ISmartWasCalibrationService>());
+        if (sp.GetService<Services.Isobus.AssociatedToolService>() is { } tank) // lud86 fork
+            (sp.GetRequiredService<IAutoSteerService>() as Services.AutoSteer.AutoSteerService)?.SetAssociatedTool(tank);
         // Section control paints from the sections an ISOBUS implement reports (#1102).
         if (sp.GetService<ISectionControlService>() is Services.Section.SectionControlService sections
             && sp.GetService<IIsobusTaskControllerService>() is { } taskController)

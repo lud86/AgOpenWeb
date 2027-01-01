@@ -96,6 +96,8 @@ public static class BackendServices
 
         // ISOBUS task controller link: PGN 240 heartbeat in, PGN 241 section control out
         services.AddSingleton<IIsobusTaskControllerService, AgOpenWeb.Services.Isobus.IsobusTaskControllerService>();
+        // A tank that works through the tool's rows: PGN 225, and its own sections for a rate controller (lud86 fork)
+        services.AddSingleton<AgOpenWeb.Services.Isobus.AssociatedToolService>();
         // The ISOBUS virtual terminal (VT card) is registered by each head, which references it,
         // when switched on (FeatureSwitches).
 
