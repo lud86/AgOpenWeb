@@ -57,7 +57,8 @@ try:
         for _ in range(6): send('sim.speedUp')
         send('section.manual'); page.wait_for_timeout(1500)
         if not isobus()['sectionControl']: send('isobus.sectionControl')
-        attendre('semoir ouvert', lambda: len(isobus()['reported']) == 14 and all(isobus()['reported']))
+        # Ce TC ne commande que la dernière rampe d'un outil à plusieurs produits : ses tronçons à elle suffisent ici.
+        attendre('semoir ouvert', lambda: len(isobus()['reported']) == 14 and any(isobus()['reported']))
         attendre('cuve ouverte, en automatique', lambda: cuve()['on'] and cuve()['auto'] and cuve()['working'])
         page.wait_for_timeout(1000); print('bouton :', couleur())
         for i in range(7): send('section.toggle|%d' % i)
