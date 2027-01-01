@@ -411,9 +411,12 @@ public class SectionControlService : ISectionControlService
     private bool IsRowToWork(int index, Vec2 center, double heading, double halfWidth, double distance, double speed)
     {
         var tool = _configStore.Tool;
-        var there = ProjectForwardCurved(center, heading, distance, speed);
-        if (!IsRowIn(index, there, heading, halfWidth, 0.5) || SectionInHeadland(there, heading, halfWidth)) return false;
-        double covered = _coverageMapService.GetSegmentCoverageMulti(center, heading, halfWidth, distance, distance).Item2.CoveragePercent;
+        // As its section: on a circle of its own in a bend, except at the least distance.
+        double across = distance > MIN_LOOKAHEAD_FORWARD_DISTANCE_METERS ? (_sectionStates[index].PositionLeft + _sectionStates[index].PositionRight) / 2 : 0;
+        var ahead = ProjectForwardCurved(center, heading, distance, speed, across);
+        var (there, facing) = ahead;
+        if (!IsRowIn(index, there, facing, halfWidth, 0.5) || SectionInHeadland(there, facing, halfWidth)) return false;
+        double covered = _coverageMapService.GetSegmentCoverageMulti(center, heading, halfWidth, ahead, ahead).Item2.CoveragePercent;
         double tolerance = ToleranceOf(index, tool.OverlapTolerance);
         if (_rowNeeded[index]) return covered < CloseThreshold(tool) || (tolerance > 0 && covered * 2 * halfWidth <= tolerance);
         return covered < (tool.MinCoverage > 0 ? tool.MinCoverage / 100.0 : DEFAULT_COVERAGE_THRESHOLD) && !(tolerance > 0 && (1 - covered) * 2 * halfWidth <= tolerance);

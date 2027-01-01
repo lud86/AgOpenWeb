@@ -122,8 +122,8 @@ public class AssociatedToolTests
         {
             var at = c.ArgAt<Vec2>(0);
             int row = (int)Math.Round(at.Easting / 2) + 1;
-            CoverageResult At(double d) => _worked.Contains(row) && at.Northing + d > 40 ? new CoverageResult(1, true, true, 0) : new CoverageResult(0, false, false, 0);
-            return (At(0), At(c.ArgAt<double>(3)), At(c.ArgAt<double>(4)));
+            CoverageResult At(Vec2 there) => _worked.Contains(row) && there.Northing > 40 ? new CoverageResult(1, true, true, 0) : new CoverageResult(0, false, false, 0);
+            return (At(at), At(c.ArgAt<(Vec2, double)>(3).Item1), At(c.ArgAt<(Vec2, double)>(4).Item1));
         });
         var service = new SectionControlService(Substitute.For<IToolPositionService>(), map, _store) { TickHz = 10 };
         var fence = new BoundaryPolygon();
