@@ -122,7 +122,7 @@ jobs:
             python3 -u Tests/ludo/essai_modulation.py "$RUNNER_TEMP/app" "$(find "$RUNNER_TEMP/$1/build" -type f -name AOG-TaskController | head -1)" \
               "$(find "$RUNNER_TEMP/$1/build" -type f -name aog_virtual_implement | head -1)" "$RUNNER_TEMP/essai-$1${2:-}" ${2:-}
           }
-          tc tc lud86/AOG-TaskController officiel/isobridge-tc
+          tc tc lud86/AOG-TaskController officiel/essai-maj
           essai tc
           # Celui qui commande chaque rampe d'un outil à plusieurs produits (pas encore dans le develop officiel au 26/12/2026).
           tc rampes AgOpenGPS-Official/AOG-TaskController feature/per-boom-section-control || tc rampes AgOpenGPS-Official/AOG-TaskController develop
